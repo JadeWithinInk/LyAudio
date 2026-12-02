@@ -1,6 +1,45 @@
 # LyAudio
 
-LyAudio 是面向 Android、Windows 和 macOS 设计的局域网音频项目。当前原型验证手机麦克风在 Windows 中作为独立录音设备使用。Flutter 界面和桌面安装程序属于后续阶段。
+LyAudio 通过局域网连接 Android 手机与 Windows。Android 和 Windows 共用 Flutter 界面。手机可以充当 Windows 的录音设备，也可以播放电脑指定扬声器的声音。界面沿用[青钢 Qing Steel](https://github.com/liangyuR/qing-steel) 的深浅配色、圆角表面和等宽读数。
+
+## Windows 桌面端
+
+在 Windows x64 上准备 Flutter 3.47.8、Visual Studio C++ 桌面开发工具（含 CMake）、Rust 1.88 或更高版本，以及 vcpkg。设置 `VCPKG_ROOT` 指向 vcpkg 目录后，在仓库根目录运行：
+
+```powershell
+.\scripts\build-windows-desktop.ps1
+.\desktop\build\windows\x64\runner\Release\LyAudio.exe
+```
+
+构建目录内含 Flutter 运行库、`LyAudioMic.exe` 和 `as-cmd.exe`。移动程序时请保留整个目录。使用手机麦克风需要先安装[已签名的 usbip-win2 0.9.8.1](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1)。
+
+- **手机麦克风**　选择电脑连接手机局域网的 IPv4 地址并启动接收。在 LyAudio 安卓端设定相同的电脑地址，打开「手机麦克风」并点「开始发送」。连接后可以在桌面查看输入电平，在 Windows 或通话软件中选择 **LyAudio Microphone**。如旧版接收器正在使用，先结束旧接收会话，再刷新桌面端。
+- **电脑声音**　选择系统默认输出或指定扬声器，启动发送。在手机端填写桌面显示的地址与播放端口，打开「电脑声音」并点「开始收听」。
+- **设置**　可以更换网卡、调整电脑声音端口和切换深浅主题。使用同一受信任网络，默认手机麦克风端口是 TCP 65529，电脑声音端口是 65530。
+
+## Android 手机端
+
+在同一局域网内打开 Windows 和 Android 的 LyAudio。电脑开启「电脑声音」时手机可发现主机，只开「手机麦克风」时可在手机上手填 Windows 界面显示的 IPv4 地址。手机首次发送麦克风时需要授予录音权限。Android 通过前台服务管理活动连接，一次运行一个方向，可在应用内停止或切换。
+
+在配置了 Android SDK 的 Flutter 开发环境中运行以下命令。APK 输出到 `desktop/build/app/outputs/flutter-apk/app-release.apk`，当前使用开发签名，供本地安装测试。
+
+```powershell
+cd desktop
+flutter build apk --release
+```
+
+本地双端联调在 Android 15 模拟器和 Windows 11 上运行。模拟器经过录音授权后向 Windows 发送麦克风数据，切回桌面再打开应用时仍保持连接。反向测试将 997 Hz 测试音送入 Windows 指定的虚拟播放端点，Android 解码并写入 AudioTrack，显示约 −24.1 dBFS。模拟器的宿主麦克风和扬声器在测试时关闭。
+
+### 共享主题
+
+两端从同一份 [Qing Steel tokens.json](https://github.com/liangyuR/qing-steel/blob/5287bd998022483ba87e2002df9126efea0baecb/tokens.json) 生成 Flutter 常量，共用品牌色、深浅表面、状态色、字体栈、圆角和控件尺寸。生成结果随源码提交，应用启动和正常构建均可离线取用主题。更新上游版本时调整 `scripts/sync-qing-steel.py` 的提交号并重新生成。
+
+```powershell
+python scripts/sync-qing-steel.py --check
+cd desktop
+flutter analyze
+flutter test
+```
 
 ## Windows 虚拟麦克风原型
 
@@ -31,7 +70,7 @@ cargo build --release --locked --manifest-path windows-virtual-mic/Cargo.toml
 
 ### 验证范围
 
-[Windows 自动验证](https://github.com/liangyuR/LyAudio/actions/workflows/virtual-mic.yml) 在临时 Windows runner 内安装固定版本驱动，并从操作系统的录音端点录回合成音频。手机采集音质、目标 Windows 11 机器上的实际显示名称、会议软件兼容性和长时间使用需在真机上验证。原型使用共享的 [开发测试标识 1209:0001](https://pid.codes/1209/0001/)，仅供内部测试。正式分发前需要替换为产品有权使用的 USB 标识。
+[Windows 自动验证](https://github.com/liangyuR/LyAudio/actions/workflows/virtual-mic.yml) 在临时 Windows runner 内安装固定版本驱动，并从操作系统的录音端点录回合成音频。本机 Windows 麦克风测试通过，手机原声和 Windows 端录音经试听正常，用户也验证了腾讯视频。黑盒语音的试麦回放仍有兼容性疑问，长时间运行尚待验证。原型使用共享的 [开发测试标识 1209:0001](https://pid.codes/1209/0001/)，仅供内部测试。正式分发前需要替换为产品有权使用的 USB 标识。
 
 Windows Server 2025 的[首次端到端验证](https://github.com/liangyuR/LyAudio/actions/runs/46919826842)枚举到 `Microphone (LyAudio Microphone)`。WASAPI 从该设备录回 1 kHz 测试音；模拟手机的两次 TCP 会话分别录回 660 Hz 和 1230 Hz，断开后的静音检查均通过。整个重连测试使用同一个已打开的录音流。
 

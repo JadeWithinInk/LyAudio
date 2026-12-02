@@ -1,0 +1,217 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:lyaudio/controller.dart';
+import 'package:lyaudio/main.dart';
+import 'package:lyaudio/runtime.dart';
+
+class FakeChild implements AudioProcess {
+  final stdout = StreamController<String>(),
+      stderr = StreamController<String>();
+  final exit = Completer<int>();
+  int stops = 0;
+  bool failStop = false;
+  @override
+  Stream<String> get output => stdout.stream;
+  @override
+  Stream<String> get errors => stderr.stream;
+  @override
+  Future<int> get exitCode => exit.future;
+  void event(Map<String, dynamic> e) => stdout.add(jsonEncode(e));
+  void finish([int code = 0]) {
+    stdout.close();
+    stderr.close();
+    exit.complete(code);
+  }
+
+  @override
+  Future<void> stop() async {
+    stops++;
+    if (failStop) throw TimeoutException('still attached');
+    finish();
+  }
+}
+
+class FakeRuntime implements DesktopRuntime {
+  static const addr = '192.168.1.10';
+  bool external = false;
+  final processes = <RouteKind, FakeChild>{};
+  Map<String, dynamic> saved = {};
+  @override
+  Future<bool> foreignMic() async => external;
+  @override
+  Future<HostInfo> inspect() async => HostInfo(
+    name: 'studio',
+    adapters: const [Adapter(addr, 'Ethernet')],
+    mic: true,
+    server: true,
+    usbClient: true,
+    driver: true,
+    otherMic: external,
+    endpoints: const [Endpoint('device1', 'Local playback')],
+  );
+  @override
+  Future<Map<String, dynamic>> load() async => saved;
+  @override
+  Future<void> save(Map<String, dynamic> prefs) async {
+    saved = prefs;
+  }
+
+  @override
+  Future<AudioProcess> start(
+    RouteKind route,
+    String address,
+    int port,
+    String endpoint,
+  ) async {
+    final child = FakeChild();
+    processes[route] = child;
+    return child;
+  }
+}
+
+Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+void main() {
+  test('physical LAN has priority with and without a gateway', () {
+    const list = [
+      Adapter('172.31.48.1', 'vEthernet (Default Switch)'),
+      Adapter('198.51.100.26', 'Radmin VPN'),
+      Adapter('127.0.0.1', 'Loopback'),
+      Adapter(FakeRuntime.addr, '以太网 5'),
+    ];
+    expect(
+      WindowsRuntime.rankAdapters(list, {
+        '198.51.100.26',
+        FakeRuntime.addr,
+      }).first.address,
+      FakeRuntime.addr,
+    );
+    expect(
+      WindowsRuntime.rankAdapters(list, {}).first.address,
+      FakeRuntime.addr,
+    );
+  });
+  test('ready follows driver attach; levels follow a real peer; stopping only closes owned child', () async {
+    final runtime = FakeRuntime();
+    final model = DeskController(runtime);
+    await model.initialize();
+    await model.start(RouteKind.microphone);
+    final child = runtime.processes[RouteKind.microphone]!;
+    child.event({'event': 'listening', 'address': '127.0.0.1:65529'});
+    await settle();
+    expect(model.mic.phase, Phase.starting);
+    child.event({'event': 'ready', 'device': 'LyAudio Microphone', 'port': 3});
+    child.event({'event': 'level', 'peak': 0.8});
+    await settle();
+    expect(model.mic.phase, Phase.listening);
+    expect(model.mic.peak.value, isNull);
+    child.event({'event': 'connected', 'peer': '192.168.1.20:3881'});
+    child.event({'event': 'level', 'peak': 0.25});
+    await settle();
+    expect(model.mic.peak.value, 0.25);
+    child.event({'event': 'disconnected', 'peer': '192.168.1.20:3881'});
+    await settle();
+    expect(model.mic.peak.value, isNull);
+    expect(model.mic.peers, isEmpty);
+    child.failStop = true;
+    await model.stop(RouteKind.microphone);
+    expect(model.mic.phase, isNot(Phase.stopping));
+    child.failStop = false;
+    await model.stop(RouteKind.microphone);
+    await settle();
+    expect(child.stops, 2);
+    expect(model.mic.phase, Phase.idle);
+  });
+  test(
+    'external microphone is observed without opening or stopping it',
+    () async {
+      final rt = FakeRuntime()..external = true;
+      final d = DeskController(rt);
+      await d.initialize();
+      expect(d.externalMic, isTrue);
+      await d.start(RouteKind.microphone);
+      await d.shutdown();
+      expect(rt.processes, isEmpty);
+    },
+  );
+  test('server peers distinguish client ports and unexpected exit keeps diagnostics', () async {
+    final rt = FakeRuntime();
+    final d = DeskController(rt);
+    await d.initialize();
+    await d.start(RouteKind.computer);
+    final child = rt.processes[RouteKind.computer]!;
+    child.event({
+      'event': 'listening',
+      'host': FakeRuntime.addr,
+      'port': 65530,
+    });
+    for (final p in [3000, 3001]) {
+      child.event({
+        'event': 'connected',
+        'address': '192.168.1.20',
+        'port': p,
+      });
+    }
+    child.event({
+      'event': 'disconnected',
+      'address': '192.168.1.20',
+      'port': 3001,
+    });
+    await settle();
+    expect(d.computer.peers, {'192.168.1.20:3000'});
+    child.stderr.add('audio device unavailable');
+    child.finish(1);
+    await settle();
+    expect(d.computer.phase, Phase.idle);
+    expect(d.computer.peers, isEmpty);
+    expect(d.computer.error, contains('audio device'));
+  });
+  test('selected endpoint, theme and listening port survive restart', () async {
+    final rt = FakeRuntime();
+    final a = DeskController(rt);
+    await a.initialize();
+    a.configure(device: 'device1', lightTheme: true, serverPort: 60000);
+    await a.shutdown();
+    final b = DeskController(rt);
+    await b.initialize();
+    expect(b.endpoint, 'device1');
+    expect(b.light, isTrue);
+    expect(b.port, 60000);
+    b.configure(serverPort: 65529);
+    expect(b.port, 60000);
+  });
+  testWidgets(
+    'desktop and compact layouts expose routes, selections and settings',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final model = DeskController(FakeRuntime());
+      tester.view.physicalSize = const Size(1100, 720);
+      await tester.pumpWidget(LyAudioApp(controller: model));
+      await tester.pumpAndSettle();
+      expect(find.text('开始接收'), findsOneWidget);
+      expect(find.text('输入电平'), findsOneWidget);
+      await tester.tap(find.text('电脑声音').first);
+      await tester.pumpAndSettle();
+      expect(find.text('开始发送'), findsOneWidget);
+      await tester.tap(find.text('跟随系统默认设备'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Local playback').last);
+      await tester.pumpAndSettle();
+      expect(model.endpoint, 'device1');
+      for (final width in [760.0, 480.0]) {
+        tester.view.physicalSize = Size(width, 640);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+      await tester.tap(find.byType(NavigationDestination).at(2));
+      await tester.pumpAndSettle();
+      expect(find.text('网络与设备'), findsOneWidget);
+      expect(find.text('深色'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

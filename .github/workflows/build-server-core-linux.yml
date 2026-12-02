@@ -34,10 +34,6 @@ jobs:
       
       - run: vcpkg integrate install
       
-      - run: vcpkg install asio protobuf cxxopts
-
-      - run: vcpkg install spdlog
-      
       - uses: lukka/run-cmake@v10
         with:
           cmakeListsTxtPath: ${{ github.workspace }}/server-core/CMakeLists.txt

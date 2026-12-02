@@ -1,6 +1,6 @@
-use crate::source::PcmQueue;
+use crate::{events::Events, source::PcmQueue};
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,11 +29,7 @@ fn chunk(
     }
 }
 
-fn session(
-    mut stream: TcpStream,
-    queue: &Mutex<PcmQueue>,
-    stopping: &mut impl FnMut() -> bool,
-) -> io::Result<()> {
+fn handshake(stream: &mut TcpStream, stopping: &mut impl FnMut() -> bool) -> io::Result<bool> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_millis(100)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
@@ -42,9 +38,9 @@ fn session(
     let mut header = [0; 8];
     let mut filled = 0;
     while filled < header.len() {
-        let n = chunk(&mut stream, &mut header[filled..], deadline, stopping)?;
+        let n = chunk(stream, &mut header[filled..], deadline, stopping)?;
         if n == 0 {
-            return Ok(());
+            return Ok(false);
         }
         filled += n;
     }
@@ -52,34 +48,74 @@ fn session(
         return Err(io::Error::new(ErrorKind::InvalidData, "expected ASMIC001"));
     }
     stream.write_all(&[1])?;
+    Ok(true)
+}
+
+fn stream_pcm(
+    stream: &mut TcpStream,
+    queue: &Mutex<PcmQueue>,
+    events: &Events,
+    stopping: &mut impl FnMut() -> bool,
+) -> io::Result<()> {
     let mut bytes = [0; 8192];
+    let mut last_report = Instant::now();
+    let mut peak = 0;
     loop {
         let n = chunk(
-            &mut stream,
+            stream,
             &mut bytes,
             Instant::now() + Duration::from_secs(5),
-            stopping,
+            &mut || {
+                if events.machine() && last_report.elapsed() >= Duration::from_millis(100) {
+                    events.level(peak);
+                    peak = 0;
+                    last_report = Instant::now();
+                }
+                stopping()
+            },
         )?;
         if n == 0 {
             return Ok(());
         }
-        queue.lock().unwrap().push(&bytes[..n]);
+        peak = peak.max(queue.lock().unwrap().push(&bytes[..n]));
     }
+}
+
+fn session(
+    mut stream: TcpStream,
+    peer: SocketAddr,
+    queue: &Mutex<PcmQueue>,
+    events: &Events,
+    stopping: &mut impl FnMut() -> bool,
+) -> io::Result<()> {
+    if !handshake(&mut stream, stopping)? {
+        return Ok(());
+    }
+    events.connected(peer);
+    let result = stream_pcm(&mut stream, queue, events, stopping);
+    queue.lock().unwrap().reset();
+    let reason = match &result {
+        Err(e) if e.kind() == ErrorKind::TimedOut => "timeout",
+        Err(_) => "io_error",
+        Ok(()) if stopping() => "stopped",
+        Ok(()) => "closed",
+    };
+    events.disconnected(peer, reason);
+    result
 }
 
 pub fn receive(
     listener: TcpListener,
     queue: &Mutex<PcmQueue>,
+    events: &Events,
     mut stopping: impl FnMut() -> bool,
 ) -> io::Result<()> {
     listener.set_nonblocking(true)?;
     while !stopping() {
         match listener.accept() {
             Ok((stream, addr)) => {
-                let result = session(stream, queue, &mut stopping);
-                queue.lock().unwrap().reset();
-                if let Err(e) = result {
-                    eprintln!("phone {addr}: {e}");
+                if let Err(e) = session(stream, addr, queue, events, &mut stopping) {
+                    events.error(&format!("phone {addr}: {e}"), false);
                 }
             }
             Err(e) if e.kind() == ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(20)),
@@ -111,7 +147,10 @@ mod tests {
                 let Source::Phone(queue) = audio.as_ref() else {
                     unreachable!()
                 };
-                receive(listener, queue, || !running.load(Ordering::Relaxed)).unwrap();
+                receive(listener, queue, &Events::default(), || {
+                    !running.load(Ordering::Relaxed)
+                })
+                .unwrap();
             });
             let run = std::panic::catch_unwind(|| {
                 let mut invalid = TcpStream::connect(addr).unwrap();

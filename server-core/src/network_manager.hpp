@@ -21,6 +21,7 @@
 #include <vector>
 #include <string>
 #include <map>
+#include <functional>
 
 #include "pre_asio.hpp"
 #include <asio.hpp>
@@ -38,6 +39,7 @@ class network_manager : public std::enable_shared_from_this<network_manager>
 
     struct peer_info_t {
         int id = 0;
+        asio::ip::tcp::endpoint endpoint;
         asio::ip::udp::endpoint udp_peer;
         std::chrono::steady_clock::time_point last_tick;
     };
@@ -53,7 +55,8 @@ class network_manager : public std::enable_shared_from_this<network_manager>
 
 public:
 
-    explicit network_manager(std::shared_ptr<audio_manager>& audio_manager);
+    using event_callback = std::function<void(const char*, const std::string&, uint16_t)>;
+    explicit network_manager(std::shared_ptr<audio_manager>& audio_manager, event_callback on_event = {});
 
     static std::vector<std::string> get_address_list();
     static std::string get_default_address();
@@ -70,7 +73,7 @@ private:
     asio::awaitable<void> accept_tcp_loop(tcp_acceptor acceptor);
     asio::awaitable<void> read_loop(std::shared_ptr<tcp_socket> peer);
     asio::awaitable<void> heartbeat_loop(std::shared_ptr<tcp_socket> peer);
-    asio::awaitable<void> accept_udp_loop();
+    asio::awaitable<void> accept_udp_loop(udp_socket& listener);
     
     playing_peer_list_t::iterator close_session(std::shared_ptr<tcp_socket>& peer);
     int add_playing_peer(std::shared_ptr<tcp_socket>& peer);
@@ -84,8 +87,10 @@ public:
 
 private:
     std::shared_ptr<audio_manager> _audio_manager;
+    event_callback _on_event;
     std::thread _net_thread;
     std::unique_ptr<udp_socket> _udp_server;
+    std::unique_ptr<udp_socket> _discovery_listener;
     playing_peer_list_t _playing_peer_list;
     constexpr static auto _heartbeat_timeout = std::chrono::seconds(5);
 };

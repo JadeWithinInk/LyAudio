@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="qs_surface">#0F1417</color>
+    <color name="qs_primary_container">#004E63</color>
+    <color name="qs_on_primary_container">#B9EBFF</color>
+</resources>

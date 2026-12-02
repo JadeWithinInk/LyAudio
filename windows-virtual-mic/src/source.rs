@@ -29,17 +29,21 @@ impl PcmQueue {
         self.playing = false;
     }
 
-    pub fn push(&mut self, bytes: &[u8]) {
+    pub fn push(&mut self, bytes: &[u8]) -> u16 {
+        let mut peak = 0;
         for &byte in bytes {
             if let Some(low) = self.low_byte.take() {
                 if self.frames.len() == MAX_FRAMES {
                     self.frames.pop_front();
                 }
-                self.frames.push_back(i16::from_le_bytes([low, byte]));
+                let sample = i16::from_le_bytes([low, byte]);
+                self.frames.push_back(sample);
+                peak = peak.max(sample.unsigned_abs());
             } else {
                 self.low_byte = Some(byte);
             }
         }
+        peak
     }
 
     fn capture(&mut self, out: &mut [i32]) {

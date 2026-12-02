@@ -1,0 +1,348 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+import 'dart:ui' show AppExitResponse;
+
+import 'package:flutter/material.dart';
+
+import 'controller.dart';
+import 'pages.dart';
+import 'mobile/app.dart';
+import 'mobile/controller.dart';
+import 'runtime.dart';
+import 'steel.dart';
+
+void main() {
+  if (Platform.isAndroid) {
+    runApp(PhoneApp(desk: PhoneDesk(NativeMobileHost())));
+  } else {
+    runApp(LyAudioApp(controller: DeskController(WindowsRuntime())));
+  }
+}
+
+class LyAudioApp extends StatefulWidget {
+  const LyAudioApp({super.key, required this.controller});
+  final DeskController controller;
+  @override
+  State<LyAudioApp> createState() => _LyAudioAppState();
+}
+
+class _LyAudioAppState extends State<LyAudioApp> {
+  late final AppLifecycleListener lifecycle;
+  @override
+  void initState() {
+    super.initState();
+    lifecycle = AppLifecycleListener(
+      onExitRequested: () async {
+        await widget.controller.shutdown();
+        return AppExitResponse.exit;
+      },
+    );
+    unawaited(widget.controller.initialize());
+  }
+
+  @override
+  void dispose() {
+    lifecycle.dispose();
+    unawaited(widget.controller.shutdown());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext c) => ListenableBuilder(
+    listenable: widget.controller,
+    builder: (c, child) {
+      return MaterialApp(
+        debugShowCheckedModeBanner: false,
+        title: 'LyAudio',
+        theme: Steel(widget.controller.light).theme(),
+        home: DeskHome(controller: widget.controller),
+      );
+    },
+  );
+}
+
+class DeskHome extends StatefulWidget {
+  const DeskHome({super.key, required this.controller});
+  final DeskController controller;
+  @override
+  State<DeskHome> createState() => _DeskHomeState();
+}
+
+class _DeskHomeState extends State<DeskHome> {
+  int page = 0;
+  static const labels = ['手机麦克风', '电脑声音', '设置'];
+  static const icons = [
+    Icons.mic_none_rounded,
+    Icons.speaker_outlined,
+    Icons.tune_rounded,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Steel.of(context);
+    final desk = widget.controller;
+    return Scaffold(
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (c, size) {
+            final narrow = size.maxWidth < 940, tiny = size.maxWidth < 540;
+            final side = NavigationPane(
+              rail: narrow,
+              selected: page,
+              onSelect: (i) => setState(() => page = i),
+              host: desk.host,
+              labels: labels,
+              icons: icons,
+            );
+            final content = Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 2, 4, 16),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          labels[page],
+                          style: TextStyle(
+                            color: s.ink,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 24,
+                            height: 1.34,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '刷新设备',
+                        onPressed: desk.refreshing ? null : desk.refresh,
+                        icon: desk.refreshing
+                            ? SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: s.cyan,
+                                ),
+                              )
+                            : const Icon(Icons.refresh_rounded, size: 20),
+                      ),
+                    ],
+                  ),
+                ),
+                if (desk.notice.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(desk.notice, style: TextStyle(color: s.warn)),
+                  ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    key: PageStorageKey('view-$page'),
+                    child: page == 2
+                        ? SettingsPage(desk: desk)
+                        : AudioPage(
+                            desk: desk,
+                            route: page == 0
+                                ? RouteKind.microphone
+                                : RouteKind.computer,
+                          ),
+                  ),
+                ),
+              ],
+            );
+            if (tiny) {
+              return Column(
+                children: [
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: content,
+                    ),
+                  ),
+                  NavigationBar(
+                    height: 62,
+                    selectedIndex: page,
+                    onDestinationSelected: (i) => setState(() => page = i),
+                    destinations: [
+                      for (int i = 0; i < labels.length; i++)
+                        NavigationDestination(
+                          icon: Icon(icons[i]),
+                          label: labels[i],
+                        ),
+                    ],
+                  ),
+                ],
+              );
+            }
+            return Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: narrow
+                        ? QingSteel.sizeSidebarWRail
+                        : QingSteel.sizeSidebarW,
+                    child: side,
+                  ),
+                  const SizedBox(width: 20),
+                  Expanded(child: content),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class NavigationPane extends StatelessWidget {
+  const NavigationPane({
+    super.key,
+    required this.rail,
+    required this.selected,
+    required this.onSelect,
+    required this.host,
+    required this.labels,
+    required this.icons,
+  });
+  final bool rail;
+  final int selected;
+  final void Function(int) onSelect;
+  final HostInfo? host;
+  final List<String> labels;
+  final List<IconData> icons;
+
+  @override
+  Widget build(BuildContext c) {
+    final s = Steel.of(c);
+    return Material(
+      color: s.low,
+      borderRadius: BorderRadius.circular(QingSteel.radiusXl),
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: rail ? 8 : 12, vertical: 22),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: EdgeInsets.only(left: rail ? 0 : 8),
+              child: Row(
+                mainAxisAlignment: rail
+                    ? MainAxisAlignment.center
+                    : MainAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: s.cyan,
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: Icon(
+                      Icons.graphic_eq_rounded,
+                      color: s.onCyan,
+                      size: 24,
+                    ),
+                  ),
+                  if (!rail) ...[
+                    const SizedBox(width: 11),
+                    Flexible(
+                      child: Text(
+                        'LyAudio',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: s.ink,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 20,
+                          letterSpacing: .3,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 36),
+            for (int i = 0; i < labels.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Tooltip(
+                  message: rail ? labels[i] : '',
+                  child: Semantics(
+                    selected: selected == i,
+                    button: true,
+                    label: rail ? labels[i] : null,
+                    child: Material(
+                      color: selected == i ? s.selected : Colors.transparent,
+                      borderRadius: BorderRadius.circular(QingSteel.radiusFull),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(
+                          QingSteel.radiusFull,
+                        ),
+                        onTap: () => onSelect(i),
+                        child: SizedBox(
+                          height: QingSteel.sizeRowH,
+                          child: Row(
+                            mainAxisAlignment: rail
+                                ? MainAxisAlignment.center
+                                : MainAxisAlignment.start,
+                            children: [
+                              if (!rail) const SizedBox(width: 16),
+                              Icon(
+                                icons[i],
+                                size: 20,
+                                color: selected == i ? s.onSelected : s.muted,
+                              ),
+                              if (!rail) ...[
+                                const SizedBox(width: 12),
+                                Text(
+                                  labels[i],
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: selected == i
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                    color: selected == i
+                                        ? s.onSelected
+                                        : s.muted,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            const Spacer(),
+            if (!rail && host != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 4, 6, 0),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.desktop_windows_outlined,
+                      size: 16,
+                      color: s.outline,
+                    ),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Text(
+                        host!.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: mono(c, size: 12, color: s.muted),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
