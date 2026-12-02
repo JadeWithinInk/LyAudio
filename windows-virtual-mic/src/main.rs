@@ -159,6 +159,40 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use usbip_audio::{IsoTiming, UsbDevice};
+
+    #[test]
+    fn usb_capture_has_one_channel_and_preserves_phone_sample_alignment() {
+        let source = Arc::new(Source::Phone(Default::default()));
+        let device = Uac2Device::new(device_config(), source.clone()).unwrap();
+        assert!(device.iso_endpoint(0x01).is_none());
+        let capture = device.iso_endpoint(0x82).unwrap();
+        let timing = IsoTiming {
+            start_ns: 0,
+            packet_ns: capture.packet_ns,
+        };
+        let input: [i16; 6] = [i16::MIN, -1, 0, 1, 6789, i16::MAX];
+        let Source::Phone(queue) = source.as_ref() else {
+            unreachable!()
+        };
+        let bytes: Vec<_> = input.iter().flat_map(|v| v.to_le_bytes()).collect();
+        queue.lock().unwrap().push(&bytes.repeat(240));
+        let mut pcm = vec![];
+        assert_eq!(
+            device.iso_in(0x82, timing, &[24, 24], &mut pcm),
+            vec![24, 24]
+        );
+        let expected: Vec<_> = input
+            .iter()
+            .flat_map(|&v| (i32::from(v) << 16).to_le_bytes())
+            .collect();
+        assert_eq!(pcm, expected.repeat(2));
+        queue.lock().unwrap().reset();
+        pcm.clear();
+        assert_eq!(device.iso_in(0x82, timing, &[24], &mut pcm), vec![24]);
+        assert_eq!(pcm, vec![0; 24]);
+    }
+
     #[test]
     fn defaults_to_loopback_requires_explicit_lan_ip() {
         let parse = |s: &str| options(s.split_whitespace().map(str::to_string));
