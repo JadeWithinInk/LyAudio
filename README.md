@@ -11,11 +11,13 @@ LyAudio 通过局域网连接 Android 手机与 Windows。Android 和 Windows �
 .\desktop\build\windows\x64\runner\Release\LyAudio.exe
 ```
 
-构建目录内含 Flutter 运行库、`LyAudioMic.exe` 和 `as-cmd.exe`。移动程序时请保留整个目录。使用手机麦克风需要先安装[已签名的 usbip-win2 0.9.8.1](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1)。
+构建目录内含 Flutter 运行库、`LyAudioMic.exe`、`lyaudio_aec.dll` 和 `as-cmd.exe`。移动程序时请保留整个目录。使用手机麦克风需要先安装[已签名的 usbip-win2 0.9.8.1](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1)。
 
 - **手机麦克风**　打开 Windows 端并启动接收，在自动选中该电脑的 LyAudio 安卓端打开「手机麦克风」并点「开始发送」。连接后可以在桌面查看输入电平，在 Windows 或通话软件中选择 **LyAudio Microphone**。如旧版接收器正在使用，先结束旧接收会话，再刷新桌面端。
 - **电脑声音**　选择系统默认输出或指定扬声器，启动发送。在手机端选中该电脑，打开「电脑声音」并点「开始收听」。
 - **设置**　可以更换网卡、调整电脑声音端口和切换深浅主题。使用同一受信任网络，默认手机麦克风端口是 TCP 65529，电脑声音端口是 65530。
+
+手机靠近外放音响时，在 Windows「手机麦克风」页选择实际发声的参考设备。回声消除在手机回传和虚拟麦克风之间处理，两端的局域网协议保持兼容。[回声消除方案与测试](docs/speaker-echo-cancellation.md)
 
 ## Android 手机端
 

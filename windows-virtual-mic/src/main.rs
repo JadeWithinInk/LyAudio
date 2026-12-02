@@ -1,3 +1,4 @@
+mod echo;
 mod events;
 mod phone;
 mod source;
@@ -17,7 +18,7 @@ use usbip_audio::{usbip_exe, MonotonicClock, Server};
 
 const NAME: &str = "LyAudio Microphone";
 const BUS_ID: &str = "1-1";
-const USAGE: &str = "LyAudioMic tone [--attach] [--stop-file PATH] [--events-json] [--stop-on-stdin-close]\nLyAudioMic phone [--bind IPv4:PORT] [--attach] [--stop-file PATH] [--events-json] [--stop-on-stdin-close]\nPhone input defaults to 127.0.0.1:65529. USB/IP is local. Press Ctrl+C to stop.";
+const USAGE: &str = "LyAudioMic tone [--attach] [--stop-file PATH] [--events-json] [--stop-on-stdin-close]\nLyAudioMic phone [--bind IPv4:PORT] [--aec-device default|ENDPOINT_ID] [--attach] [--stop-file PATH] [--events-json] [--stop-on-stdin-close]\nPhone input defaults to 127.0.0.1:65529. USB/IP is local. Press Ctrl+C to stop.";
 
 #[derive(PartialEq)]
 enum Mode {
@@ -30,6 +31,7 @@ struct Options {
     bind: SocketAddrV4,
     attach: bool,
     stop_file: Option<PathBuf>,
+    aec_device: Option<String>,
     stop_on_stdin_close: bool,
 }
 
@@ -45,6 +47,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, St
         bind: SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 65529),
         attach: false,
         stop_file: None,
+        aec_device: None,
         stop_on_stdin_close: false,
     };
     while let Some(arg) = args.next() {
@@ -52,6 +55,13 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, St
             "--attach" => opts.attach = true,
             "--stop-on-stdin-close" => opts.stop_on_stdin_close = true,
             "--events-json" => {}
+            "--aec-device" if opts.mode == Mode::Phone => {
+                let device = args
+                    .next()
+                    .filter(|id| !id.trim().is_empty() && !id.starts_with("--"))
+                    .ok_or("--aec-device needs default or a playback endpoint ID")?;
+                opts.aec_device = Some(device);
+            }
             "--stop-file" => {
                 opts.stop_file = Some(args.next().ok_or("--stop-file needs a path")?.into())
             }
@@ -199,7 +209,14 @@ fn run(opts: Options, events: &Events, stop: Arc<AtomicBool>) -> Result<(), Stri
         println!("ready");
     }
     let capture = if let (Some(listener), Source::Phone(queue)) = (listener, source.as_ref()) {
-        phone::receive(listener, queue, events, stopping).map_err(|e| format!("phone input: {e}"))
+        phone::receive(
+            listener,
+            queue,
+            events,
+            opts.aec_device.as_deref(),
+            stopping,
+        )
+        .map_err(|e| format!("phone input: {e}"))
     } else {
         while !stopping() {
             std::thread::sleep(Duration::from_millis(100));

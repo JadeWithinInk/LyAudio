@@ -34,11 +34,17 @@ $dependencies = Join-Path (Split-Path -Parent $build) 'dependencies'
     -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DVCPKG_HOST_TRIPLET=x64-windows-static-md `
     -DBUILD_TESTING=OFF
 if ($LASTEXITCODE) { throw "Sender configuration failed ($LASTEXITCODE)." }
-& $cmake --build $build --config Release --target server-cmd --parallel
+& $cmake --build $build --config Release --target server-cmd lyaudio_aec --parallel
 if ($LASTEXITCODE) { throw "Sender build failed ($LASTEXITCODE)." }
 
 [IO.Directory]::CreateDirectory($output) | Out-Null
 Copy-Item -LiteralPath (Join-Path $build 'Release\as-cmd.exe') -Destination (Join-Path $output 'as-cmd.exe') -Force
+Copy-Item -LiteralPath (Join-Path $build 'Release/lyaudio_aec.dll') -Destination (Join-Path $output 'lyaudio_aec.dll') -Force
+$aecLicenses = Join-Path $output 'licenses/lyaudio_aec'
+[IO.Directory]::CreateDirectory($aecLicenses) | Out-Null
+foreach ($package in 'speexdsp','wil') {
+    Copy-Item -LiteralPath (Join-Path $dependencies "x64-windows-static-md/share/$package/copyright") -Destination (Join-Path $aecLicenses "$package.txt") -Force
+}
 $licenses = Join-Path $output 'licenses/as-cmd'
 [IO.Directory]::CreateDirectory($licenses) | Out-Null
 Copy-Item -LiteralPath (Join-Path $source '../LICENSE') -Destination (Join-Path $licenses 'audio-share.txt') -Force

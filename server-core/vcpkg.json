@@ -9,6 +9,7 @@
     "protobuf",
     { "name": "spdlog", "features": ["wchar"], "platform": "windows" },
     { "name": "spdlog", "platform": "!windows" },
+    { "name": "speexdsp", "platform": "windows" },
     { "name": "wil", "platform": "windows" }
   ]
 }

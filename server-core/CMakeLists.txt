@@ -81,3 +81,7 @@ if(BUILD_TESTING)
         set_tests_properties(sender-device-loss PROPERTIES TIMEOUT 10)
     endif()
 endif()
+
+if(WIN32)
+    add_subdirectory(src/aec)
+endif()

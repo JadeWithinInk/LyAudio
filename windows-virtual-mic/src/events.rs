@@ -60,6 +60,14 @@ impl Events {
         }
     }
 
+    pub fn aec(&self, state: &str, message: &str) {
+        if self.machine() {
+            self.emit(json!({"event":"aec","state":state,"message":message}));
+        } else {
+            eprintln!("{message}");
+        }
+    }
+
     pub fn error(&self, message: &str, fatal: bool) {
         if self.machine() {
             self.emit(json!({"event":"error","message":message,"fatal":fatal}));

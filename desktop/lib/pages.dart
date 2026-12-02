@@ -152,9 +152,11 @@ class AudioPage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        if (mic)
-          LevelCard(state: state)
-        else
+        if (mic) ...[
+          LevelCard(state: state),
+          const SizedBox(height: 16),
+          EchoCard(desk: desk),
+        ] else
           SteelCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -273,6 +275,78 @@ class AudioPage extends StatelessWidget {
         }
         return Column(children: [main, const SizedBox(height: 16), side]);
       },
+    );
+  }
+}
+
+class EchoCard extends StatelessWidget {
+  const EchoCard({super.key, required this.desk});
+  final DeskController desk;
+
+  @override
+  Widget build(BuildContext context) {
+    final steel = Steel.of(context);
+    final devices = {
+      'default': '跟随系统默认播放设备',
+      for (final e in desk.host?.endpoints ?? const <Endpoint>[]) e.id: e.name,
+    };
+    final status = switch (desk.echoState) {
+      EchoState.active => ('正在消除回声', steel.ok),
+      EchoState.waiting => ('等待播放参考信号', steel.cyan),
+      EchoState.bypass => ('旁路 · 保留麦克风原声', steel.warn),
+      null => null,
+    };
+    return SteelCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Heading(
+                  '消除电脑音响回声',
+                  icon: Icons.spatial_audio_off_outlined,
+                ),
+              ),
+              Semantics(
+                label: '消除电脑音响回声',
+                child: Switch(
+                  value: desk.echoCancellation,
+                  onChanged: desk.canConfigureEcho
+                      ? (v) => desk.configure(cancelEcho: v)
+                      : null,
+                ),
+              ),
+            ],
+          ),
+          if (desk.echoCancellation) ...[
+            const SizedBox(height: 8),
+            ChoiceField<String>(
+              label: '参考音响（实际播放声音的设备）',
+              current: devices[desk.echoReference] ?? '原参考音响不可用',
+              options: devices,
+              onPicked: desk.canConfigureEcho
+                  ? (v) => desk.configure(referenceDevice: v)
+                  : null,
+            ),
+            if (status != null) ...[
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Pill(status.$1, status.$2),
+              ),
+              if (desk.echoMessage.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    desk.echoMessage,
+                    style: TextStyle(color: steel.muted, fontSize: 12),
+                  ),
+                ),
+            ],
+          ],
+        ],
+      ),
     );
   }
 }

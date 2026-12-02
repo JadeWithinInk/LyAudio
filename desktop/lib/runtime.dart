@@ -56,8 +56,9 @@ abstract interface class DesktopRuntime {
     RouteKind route,
     String address,
     int port,
-    String endpoint,
-  );
+    String endpoint, {
+    String? echoReference,
+  });
   Future<Map<String, dynamic>> load();
   Future<void> save(Map<String, dynamic> preferences);
 }
@@ -344,36 +345,51 @@ class WindowsRuntime implements DesktopRuntime {
     );
   }
 
+  static List<String> engineArguments(
+    RouteKind route,
+    String address,
+    int port,
+    String endpoint, {
+    String? echoReference,
+  }) => route == RouteKind.microphone
+      ? [
+          'phone',
+          '--bind',
+          '$address:65529',
+          '--attach',
+          '--events-json',
+          '--stop-on-stdin-close',
+          if (echoReference != null) ...['--aec-device', echoReference],
+        ]
+      : [
+          '--bind=$address:$port',
+          '--endpoint=$endpoint',
+          '--events',
+          '--stop-on-stdin-close',
+        ];
+
   @override
   Future<AudioProcess> start(
     RouteKind route,
     String address,
     int port,
-    String endpoint,
-  ) async {
+    String endpoint, {
+    String? echoReference,
+  }) async {
     if (InternetAddress.tryParse(address)?.type != InternetAddressType.IPv4) {
       throw const FormatException('请选择有效的 IPv4 地址。');
     }
     final mic = route == RouteKind.microphone;
     if (mic && await foreignMic()) throw StateError('另一个麦克风接收器正在运行。');
-    final args = mic
-        ? [
-            'phone',
-            '--bind',
-            '$address:65529',
-            '--attach',
-            '--events-json',
-            '--stop-on-stdin-close',
-          ]
-        : [
-            '--bind=$address:$port',
-            '--endpoint=$endpoint',
-            '--events',
-            '--stop-on-stdin-close',
-          ];
     final process = await Process.start(
       binFile(mic ? 'LyAudioMic.exe' : 'as-cmd.exe'),
-      args,
+      engineArguments(
+        route,
+        address,
+        port,
+        endpoint,
+        echoReference: echoReference,
+      ),
       workingDirectory: bin.path,
     );
     return _Child(process);
