@@ -1,4 +1,4 @@
-# 手机麦克风的音响回声消除
+# 手机麦克风的音响回声消除与 AI 降噪
 
 ## 目标与使用方式
 
@@ -31,6 +31,20 @@
 
 选择实际发声的播放端点。如果会议软件使用独立的通讯设备，需要在参考设备中选中它。同时从多台未同步设备外放、音响削波或手机自动增益剧烈变化会降低消除效果。受保护内容和独占播放可能无法通过 Windows 共享模式回环取得。实体房间、不同音量及手机型号的听感需要单独验证。
 
+## AI 降噪与神经网络回声消除
+
+电脑音响也可能正在播放另一个人的讲话。两个人的声音都符合语音模型对「人声」的判断；区分谁来自电脑，需要知道电脑当时播放了什么。主流实现中可以看到三种具体做法。
+
+| 方案 | 推理时可见的信号 | 用途 |
+| --- | --- | --- |
+| OBS 的 RNNoise 降噪 | 一路麦克风 | 从语音中压低风扇等背景噪声。OBS 将 RNNoise 列为默认降噪方法。[OBS 文档](https://obsproject.com/kb/noise-suppression-filter) |
+| WebRTC AEC3 的神经残余回声估计 | 播放参考与线性消除后的信号等 | 模型估计各频段剩余的回声比例，供后续抑制器计算增益。该接口接受外部模型。[WebRTC 实现](https://webrtc.googlesource.com/src.git/+/38832759832dd97162ff3c261c184bf8ce8186f3/modules/audio_processing/aec3/neural_residual_echo_estimator/neural_residual_echo_estimator_impl.h) |
+| DTLN-aec | 麦克风与外放参考两路信号 | 通过双输入网络识别回声。原作者提供三个规模的预训练模型，以及远端单讲、近端单讲和双讲样例。[DTLN-aec 项目](https://github.com/breizhn/DTLN-aec) |
+
+LyAudio 在 Windows 上先用实际外放参考消除回声，再按用户选择打开「AI 语音降噪」。后一级采用带内置模型的 Rust RNNoise 移植，在 CPU 上逐帧推理。它能单独运行；电脑正在播放人声时则应同时打开回声消除。手机沿用原有 PCM 协议，无需下载模型。为了便于比较音色，回声消除默认开，AI 降噪默认关。[nnnoiseless 项目](https://github.com/jneem/nnnoiseless)
+
+后续若引入双输入神经模型，应让它与现有方案使用同一份对齐后的电脑播放参考。应重点比较音响削波、人声与会议对端同时发声、弱近端以及语音开头和结尾，并记录近端损伤与额外延迟。微软 AEC Challenge 同时使用单讲和双讲场景、主观听感及词准确率评价模型。[AEC Challenge](https://github.com/microsoft/AEC-Challenge)
+
 ## 合成信号验证
 
 Windows x64 的 Release 测试用独立生成的两个声音代表音响和用户，模拟五条回声路径。双讲指标以已知的干净近端信号为基准，能检出误伤人声的情况。
@@ -45,6 +59,19 @@ Windows x64 的 Release 测试用独立生成的两个声音代表音响和用�
 
 另通过 Windows 的 Steam Streaming Speakers 虚拟播放端点连续播放两段信号，用 WASAPI 采集真实回环。模拟手机回传延迟 200 ms，两轮均包含 200 ms 和 280 ms 的停顿，停顿期间到达的延迟句尾在两轮中分别衰减 40.5 dB 和 40.8 dB。停止播放后近端逐样本直通，再次播放时处理自动恢复。
 
+电脑端以 48 kHz 单声道、每帧 10 ms 运行 nnnoiseless 0.5.2 内置模型，权重源自 Xiph RNNoise v0.1。处理后混入 20% 与模型输出对齐的原信号，以保留较轻的语音。网络不依赖 GPU 或在线服务。[模型原始权重](https://github.com/xiph/rnnoise/blob/v0.1/src/rnn_data.c)
+
+| 虚拟麦克风 USB/IP 输出实测 | 英语 Zira | 中文 Huihui |
+| --- | --- | --- |
+| 纯风噪衰减 | 13.5 dB | 13.7 dB |
+| 近端语音混入背景声，开关前后信噪比 | 4.0 → 8.0 dB | 4.0 → 9.7 dB |
+| 纯人声投影增益变化 | −0.65 dB | −0.06 dB |
+| AI 增加的样点延迟 | 10 ms | 10 ms |
+
+测试使用 Windows 离线合成语音与固定种子的噪声。手机协议发送相同 PCM，再从虚拟麦克风 USB/IP 端点读回波形。关闭两项处理时，输出与原始输入逐样本一致。
+
+双讲回环测试让同一个合成音色朗读两段不同的文字，分别作为音响和手机前的人声，同时加入背景风噪。以九秒近端语音为基准，原始输入的尺度不变信号失真比（SI-SDR）为 −5.64 dB，只开回声消除为 1.79 dB，再开启 AI 降噪为 2.13 dB，近端相关系数从 0.433 升到 0.801。修复前，滤波器会在停顿中丢掉已经匹配的延迟。回归用例中停顿两秒后，下一句开头 190 ms 的双讲误差改善由 0.03 dB 升至 17.88 dB。
+
 ## 复现入口
 
 ```powershell
@@ -53,12 +80,19 @@ cargo test --locked --manifest-path windows-virtual-mic/Cargo.toml
 python scripts/test-speaker-echo.py desktop/build/windows/x64/runner/Release --speaker "Steam Streaming Speakers"
 ```
 
-要复现上表，可在可调用 CMake 的开发者 PowerShell 中执行下列命令。先运行上面的 Windows 构建脚本生成并配置构建目录。
+要复现五路径回声、双讲和时钟偏差的滤波器指标，可在可调用 CMake 的开发者 PowerShell 中执行下列命令。先运行上面的 Windows 构建脚本生成并配置构建目录。
 
 ```powershell
 cmake -S server-core -B server-core/out/windows-build -DBUILD_TESTING=ON
 cmake --build server-core/out/windows-build --config Release --target echo-filter-test lyaudio_aec
 ctest --test-dir server-core/out/windows-build -C Release -R "echo-filter|aec-reference" -V
+```
+
+AI 测试使用 NumPy、SciPy 和 Windows 离线语音。可分别运行独立降噪和双人讲话用例。
+
+```powershell
+python scripts/test_ai_denoise.py desktop/build/windows/x64/runner/Release/LyAudioMic.exe --language zh
+python scripts/test-speaker-echo.py desktop/build/windows/x64/runner/Release --speaker "Steam Streaming Speakers" --speech-with-ai --sample-dir desktop/build/ai-speech-comparison
 ```
 
 设备回环测试脚本需要 NumPy、sounddevice 和一个明确指定的测试播放端点。它将合成参考播放到该端点，再模拟手机发送含延迟直达声、反射声和独立近端声的 PCM，通过已打包的接收器比较开关前后的输出。测试不会挂载 USB 设备，也不采集真实麦克风。

@@ -141,9 +141,33 @@ void verify_drift_and_recovery() {
               << " dB; after 350 ms reference loss " << recovered.improvement() << " dB\n";
     check(drift.improvement() >= 10 && recovered.improvement() >= 10, "clock drift / restart attenuation");
 }
+
+void verify_sentence_pause() {
+    auto far = speech(8 * rate, 0x8321u, 157.5);
+    const auto near = speech(8 * rate, 0xaf95u, 209.2);
+    std::fill(far.begin() + 4 * rate, far.begin() + 6 * rate, Pcm{0});
+    constexpr int lag = 7104;
+    lyaudio::EchoFilter filter;
+    Metrics onset;
+    std::array<Pcm, frame> input, output;
+    for (int f = 0; f < 700; ++f) {
+        filter.push_reference(far.data() + f * frame, frame);
+        for (int n = 0; n < frame; ++n) {
+            const int i = f * frame + n;
+            input[n] = pcm(room(far, i, lag) + (f >= 400 ? near[i] * 0.45 : 0.0));
+        }
+        output = input;
+        const bool active = filter.process(output.data());
+        if (f >= 450 && f < 600) check(!active && input == output, "speech must bypass a silent reference");
+        if (f >= 616 && f < 635)
+            for (int n = 0; n < frame; ++n) onset.sample(input[n], output[n], pcm(near[f * frame + n] * 0.45));
+    }
+    std::cout << "First 190 ms of double-talk after a sentence pause: " << onset.improvement() << " dB improvement\n";
+    check(onset.improvement() > 8, "relearning the same room leaked the next sentence");
+}
 }
 
 int main() {
-    try { verify_audio(); verify_drift_and_recovery(); }
+    try { verify_audio(); verify_drift_and_recovery(); verify_sentence_pause(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

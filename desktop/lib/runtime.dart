@@ -58,6 +58,7 @@ abstract interface class DesktopRuntime {
     int port,
     String endpoint, {
     String? echoReference,
+    bool aiDenoise = false,
   });
   Future<Map<String, dynamic>> load();
   Future<void> save(Map<String, dynamic> preferences);
@@ -351,6 +352,7 @@ class WindowsRuntime implements DesktopRuntime {
     int port,
     String endpoint, {
     String? echoReference,
+    bool aiDenoise = false,
   }) => route == RouteKind.microphone
       ? [
           'phone',
@@ -360,6 +362,7 @@ class WindowsRuntime implements DesktopRuntime {
           '--events-json',
           '--stop-on-stdin-close',
           if (echoReference != null) ...['--aec-device', echoReference],
+          if (aiDenoise) '--ai-denoise',
         ]
       : [
           '--bind=$address:$port',
@@ -375,6 +378,7 @@ class WindowsRuntime implements DesktopRuntime {
     int port,
     String endpoint, {
     String? echoReference,
+    bool aiDenoise = false,
   }) async {
     if (InternetAddress.tryParse(address)?.type != InternetAddressType.IPv4) {
       throw const FormatException('请选择有效的 IPv4 地址。');
@@ -389,6 +393,7 @@ class WindowsRuntime implements DesktopRuntime {
         port,
         endpoint,
         echoReference: echoReference,
+        aiDenoise: aiDenoise,
       ),
       workingDirectory: bin.path,
     );
