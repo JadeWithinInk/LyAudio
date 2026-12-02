@@ -21,6 +21,9 @@
 #include <list>
 #include <ranges>
 #include <coroutine>
+#include <cstring>
+#include <string_view>
+#include <stdexcept>
 
 #ifdef _WINDOWS
 #include <iphlpapi.h>
@@ -41,8 +44,14 @@
 namespace ip = asio::ip;
 using namespace std::chrono_literals;
 
-network_manager::network_manager(std::shared_ptr<audio_manager>& audio_manager)
-    : _audio_manager(audio_manager)
+namespace {
+constexpr uint16_t discovery_port = 65528;
+constexpr std::string_view discovery_query = "ASDISC01";
+constexpr std::string_view discovery_reply = "ASHERE01";
+}
+
+network_manager::network_manager(std::shared_ptr<audio_manager>& audio_manager, event_callback on_event)
+    : _audio_manager(audio_manager), _on_event(std::move(on_event))
 {
 }
 
@@ -147,49 +156,63 @@ std::string network_manager::select_default_address(const std::vector<std::strin
 
 void network_manager::start_server(const std::string& host, uint16_t port, const audio_manager::capture_config& capture_config)
 {
+    if (is_running()) {
+        throw std::logic_error("audio server is already running");
+    }
+
+    const auto address = ip::make_address(host);
     _ioc = std::make_shared<asio::io_context>();
-    {
-        ip::tcp::endpoint endpoint { ip::make_address(host), port };
-
-        ip::tcp::acceptor acceptor(*_ioc, endpoint.protocol());
+    try {
+        tcp_acceptor acceptor(*_ioc, ip::tcp::endpoint(address, port).protocol());
         acceptor.set_option(ip::tcp::acceptor::reuse_address(true));
-        acceptor.bind(endpoint);
+        acceptor.bind({address, port});
         acceptor.listen();
+        port = acceptor.local_endpoint().port();
+        _udp_server = std::make_unique<udp_socket>(*_ioc, ip::udp::endpoint(address, port));
 
-        _audio_manager->start_loopback_recording(shared_from_this(), capture_config);
+        if (address.is_v4() && !address.is_loopback() && port != discovery_port) {
+            asio::error_code ec;
+            auto listener = std::make_unique<udp_socket>(*_ioc);
+            listener->open(ip::udp::v4(), ec);
+            if (!ec) {
+                listener->bind(ip::udp::endpoint(ip::udp::v4(), discovery_port), ec);
+            }
+            if (ec) {
+                spdlog::warn("LAN discovery unavailable on UDP {}: {}", discovery_port, ec.message());
+            } else {
+                _discovery_listener = std::move(listener);
+                asio::co_spawn(*_ioc, accept_udp_loop(*_discovery_listener), asio::detached);
+            }
+        }
+
         asio::co_spawn(*_ioc, accept_tcp_loop(std::move(acceptor)), asio::detached);
-
-        // start tcp success
-        spdlog::info("tcp listen success on {}", endpoint);
+        asio::co_spawn(*_ioc, accept_udp_loop(*_udp_server), asio::detached);
+        _audio_manager->start_loopback_recording(shared_from_this(), capture_config);
+        if (_on_event) _on_event("listening", host, port);
+        _net_thread = std::thread([self = shared_from_this()] {
+            self->_ioc->run();
+        });
+        spdlog::info("server started on {}:{}", host, port);
+    } catch (...) {
+        stop_server();
+        throw;
     }
-
-    {
-        ip::udp::endpoint endpoint { ip::make_address(host), port };
-        _udp_server = std::make_unique<udp_socket>(*_ioc, endpoint.protocol());
-        _udp_server->bind(endpoint);
-        asio::co_spawn(*_ioc, accept_udp_loop(), asio::detached);
-
-        // start udp success
-        spdlog::info("udp listen success on {}", endpoint);
-    }
-
-    _net_thread = std::thread([self = shared_from_this()] {
-        self->_ioc->run();
-    });
-
-    spdlog::info("server started");
 }
 
 void network_manager::stop_server()
 {
-    if (_ioc) {
-        _ioc->stop();
+    if (!_ioc) {
+        return;
     }
-    _net_thread.join();
     _audio_manager->stop();
+    _ioc->stop();
+    if (_net_thread.joinable()) {
+        _net_thread.join();
+    }
     _playing_peer_list.clear();
-    _udp_server = nullptr;
-    _ioc = nullptr;
+    _discovery_listener.reset();
+    _udp_server.reset();
+    _ioc.reset();
     spdlog::info("server stopped");
 }
 
@@ -325,27 +348,43 @@ asio::awaitable<void> network_manager::accept_tcp_loop(tcp_acceptor acceptor)
     }
 }
 
-asio::awaitable<void> network_manager::accept_udp_loop()
+asio::awaitable<void> network_manager::accept_udp_loop(udp_socket& listener)
 {
+    std::array<char, discovery_query.size() + 1> data;
+    const bool serves_discovery = listener.local_endpoint().port() == discovery_port;
     while (true) {
-        int id = 0;
         ip::udp::endpoint udp_peer;
-        auto [ec, _] = co_await _udp_server->async_receive_from(asio::buffer(&id, sizeof(id)), udp_peer);
+        auto [ec, size] = co_await listener.async_receive_from(asio::buffer(data), udp_peer);
+        if (ec == asio::error::message_size || ec == asio::error::connection_reset) {
+            continue;
+        }
         if (ec) {
             spdlog::info("{} {}", __func__, ec);
             co_return;
         }
 
-        fill_udp_peer(id, udp_peer);
+        if (&listener == _udp_server.get() && size == sizeof(int)) {
+            int id;
+            std::memcpy(&id, data.data(), sizeof(id));
+            fill_udp_peer(id, udp_peer);
+        } else if (serves_discovery && std::string_view(data.data(), size) == discovery_query) {
+            co_await _udp_server->async_send_to(asio::buffer(discovery_reply), udp_peer);
+        }
     }
 }
 
 auto network_manager::close_session(std::shared_ptr<tcp_socket>& peer) -> playing_peer_list_t::iterator
 {
-    spdlog::info("close {}", peer->remote_endpoint());
+    if (!peer->is_open()) return _playing_peer_list.end();
+    asio::error_code ec;
+    auto info = _playing_peer_list.find(peer);
+    if (_on_event && info != _playing_peer_list.end() && info->second->udp_peer.port()) {
+        const auto& endpoint = info->second->endpoint;
+        _on_event("disconnected", endpoint.address().to_string(), endpoint.port());
+    }
     auto it = remove_playing_peer(peer);
-    peer->shutdown(ip::tcp::socket::shutdown_both);
-    peer->close();
+    peer->shutdown(ip::tcp::socket::shutdown_both, ec);
+    peer->close(ec);
     return it;
 }
 
@@ -359,6 +398,7 @@ int network_manager::add_playing_peer(std::shared_ptr<tcp_socket>& peer)
     auto info = _playing_peer_list[peer] = std::make_shared<peer_info_t>();
     static int g_id = 0;
     info->id = ++g_id;
+    info->endpoint = peer->remote_endpoint();
     info->last_tick = std::chrono::steady_clock::now();
 
     spdlog::trace("{} add id:{} tcp://{}", __func__, info->id, peer->remote_endpoint());
@@ -369,12 +409,10 @@ auto network_manager::remove_playing_peer(std::shared_ptr<tcp_socket>& peer) -> 
 {
     auto it = _playing_peer_list.find(peer);
     if (it == _playing_peer_list.end()) {
-        spdlog::error("{} repeat remove tcp://{}", __func__, peer->remote_endpoint());
         return it;
     }
 
     it = _playing_peer_list.erase(it);
-    spdlog::trace("{} remove tcp://{}", __func__, peer->remote_endpoint());
     return it;
 }
 
@@ -389,8 +427,12 @@ void network_manager::fill_udp_peer(int id, asio::ip::udp::endpoint udp_peer)
         return;
     }
 
+    const auto& endpoint = it->second->endpoint;
+    if (endpoint.address() != udp_peer.address()) return;
+    const bool first = it->second->udp_peer.port() == 0;
     it->second->udp_peer = udp_peer;
-    spdlog::info("{} fill udp peer id:{} tcp://{} udp://{}", __func__, id, it->first->remote_endpoint(), udp_peer);
+    if (first && _on_event) _on_event("connected", endpoint.address().to_string(), endpoint.port());
+    spdlog::info("{} fill udp peer id:{} tcp://{} udp://{}", __func__, id, endpoint, udp_peer);
 }
 
 void network_manager::broadcast_audio_data(const char* data, size_t count, int block_align)
@@ -418,6 +460,7 @@ void network_manager::broadcast_audio_data(const char* data, size_t count, int b
     _ioc->post([seg_list = std::move(seg_list), self = shared_from_this()] {
         for (const auto& seg : seg_list) {
             for (auto& [peer, info] : self->_playing_peer_list) {
+                if (!info->udp_peer.port()) continue;
                 self->_udp_server->async_send_to(asio::buffer(*seg), info->udp_peer, [seg](const asio::error_code& ec, std::size_t bytes_transferred) { });
             }
         }

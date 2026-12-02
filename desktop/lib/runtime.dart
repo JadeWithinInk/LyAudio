@@ -1,0 +1,381 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'lan_discovery.dart';
+
+enum RouteKind { microphone, computer }
+
+class Adapter {
+  const Adapter(this.address, this.name, {this.prefixLength});
+  final int? prefixLength;
+  final String address;
+  final String name;
+}
+
+class Endpoint {
+  const Endpoint(this.id, this.name, {this.system = false});
+  final String id;
+  final String name;
+  final bool system;
+}
+
+class HostInfo {
+  const HostInfo({
+    required this.name,
+    required this.adapters,
+    required this.mic,
+    required this.server,
+    required this.usbClient,
+    required this.driver,
+    required this.otherMic,
+    this.endpoints = const [],
+    this.endpointError = '',
+  });
+  final String name;
+  final List<Adapter> adapters;
+  final List<Endpoint> endpoints;
+  final bool mic, server, usbClient, driver, otherMic;
+  final String endpointError;
+}
+
+abstract interface class AudioProcess {
+  Stream<String> get output;
+  Stream<String> get errors;
+  Future<int> get exitCode;
+  Future<void> stop();
+}
+
+abstract interface class DesktopRuntime {
+  Future<HostInfo> inspect();
+  Stream<void> get networkChanges;
+  Future<void> advertise(Adapter? adapter, int port);
+  void stopDiscovery();
+  Future<bool> foreignMic();
+  Future<AudioProcess> start(
+    RouteKind route,
+    String address,
+    int port,
+    String endpoint,
+  );
+  Future<Map<String, dynamic>> load();
+  Future<void> save(Map<String, dynamic> preferences);
+}
+
+class _Child implements AudioProcess {
+  _Child(this.child);
+  final Process child;
+  @override
+  Stream<String> get output => child.stdout
+      .transform(const Utf8Decoder(allowMalformed: true))
+      .transform(const LineSplitter());
+  @override
+  Stream<String> get errors => child.stderr
+      .transform(const Utf8Decoder(allowMalformed: true))
+      .transform(const LineSplitter());
+  @override
+  Future<int> get exitCode => child.exitCode;
+  @override
+  Future<void> stop() async {
+    try {
+      await child.stdin.close();
+    } on IOException {
+      // A child that has already exited also closes its pipe.
+    }
+    try {
+      await child.exitCode.timeout(const Duration(seconds: 8));
+    } on TimeoutException {
+      // Killing an attached USB/IP client can leave Windows holding its port.
+      throw StateError('引擎尚未退出，请稍后重试停止。');
+    }
+  }
+}
+
+class WindowsRuntime implements DesktopRuntime {
+  WindowsRuntime({Directory? bin})
+    : bin = bin ?? File(Platform.resolvedExecutable).parent;
+  final Directory bin;
+  String binFile(String name) => '${bin.path}${Platform.pathSeparator}$name';
+  String? get winDir => Platform.environment['SystemRoot'];
+  String systemExe(String name) =>
+      winDir == null ? name : '$winDir\\System32\\$name';
+  File get prefFile => File(
+    '${Platform.environment['LOCALAPPDATA'] ?? Directory.systemTemp.path}\\LyAudio\\desktop-settings.json',
+  );
+
+  @override
+  Future<Map<String, dynamic>> load() async {
+    final file = prefFile;
+    if (!await file.exists()) return {};
+    final parsed = jsonDecode(await file.readAsString());
+    if (parsed is! Map<String, dynamic>) {
+      throw const FormatException('设置文件格式有误');
+    }
+    return parsed;
+  }
+
+  @override
+  Future<void> save(Map<String, dynamic> preferences) async {
+    final file = prefFile;
+    await file.parent.create(recursive: true);
+    final tmp = File('${file.path}.$pid.tmp');
+    await tmp.writeAsString(jsonEncode(preferences), flush: true);
+    await tmp.rename(file.path);
+  }
+
+  @override
+  Future<bool> foreignMic() async {
+    final result = await Process.run(systemExe('tasklist.exe'), [
+      '/FI',
+      'IMAGENAME eq LyAudioMic.exe',
+      '/FO',
+      'CSV',
+      '/NH',
+    ]);
+    if (result.exitCode != 0) throw StateError('无法检查正在运行的麦克风接收器。');
+    return result.stdout.toString().toLowerCase().contains('"lyaudiomic.exe"');
+  }
+
+  Future<bool> _clientInstalled() async {
+    final roots = [
+      if (Platform.environment['USBIP_EXE'] case final String path) path,
+      '${Platform.environment['ProgramFiles']}\\USBip\\usbip.exe',
+      for (final dir
+          in (Platform.environment['PATH'] ?? '')
+              .split(';')
+              .where((p) => p.isNotEmpty))
+        '$dir\\usbip.exe',
+    ];
+    for (final path in roots) {
+      if (await File(path).exists()) return true;
+    }
+    return false;
+  }
+
+  static int _rank(Adapter nic, Set<String> gateways) {
+    final a = InternetAddress(nic.address);
+    if (a.isLoopback) return 20;
+    final o = a.rawAddress;
+    final virtual = RegExp(
+      r'vEthernet|Hyper-V|VMware|VirtualBox|WSL|VPN|Tailscale|Radmin|WireGuard|ZeroTier|Loopback',
+      caseSensitive: false,
+    ).hasMatch(nic.name);
+    final private =
+        o[0] == 192 && o[1] == 168 ||
+        o[0] == 10 ||
+        o[0] == 172 && o[1] >= 16 && o[1] <= 31;
+    return (virtual ? 8 : 0) +
+        (gateways.contains(nic.address) ? 0 : 3) +
+        (private
+            ? 0
+            : o[0] == 169 && o[1] == 254
+            ? 2
+            : 1);
+  }
+
+  static List<Adapter> rankAdapters(List<Adapter> list, Set<String> gateways) =>
+      [...list]..sort((a, b) {
+        final rank = _rank(a, gateways).compareTo(_rank(b, gateways));
+        return rank != 0 ? rank : a.name.compareTo(b.name);
+      });
+
+  final _discovery = LanDiscoveryResponder();
+
+  @override
+  Future<void> advertise(Adapter? adapter, int port) async {
+    if (adapter == null || InternetAddress(adapter.address).isLoopback) {
+      _discovery.stop();
+      return;
+    }
+    final prefix = adapter.prefixLength;
+    if (prefix == null || prefix == 0) {
+      _discovery.stop();
+      throw StateError('无法读取所选网卡的子网前缀');
+    }
+    await _discovery.configure(
+      address: adapter.address,
+      prefixLength: prefix,
+      playbackPort: port,
+    );
+  }
+
+  @override
+  void stopDiscovery() => _discovery.stop();
+
+  static Future<String?> _networkSignature() async {
+    try {
+      final nics = await NetworkInterface.list(type: InternetAddressType.IPv4);
+      final addresses = [
+        for (final nic in nics)
+          for (final ip in nic.addresses) '${nic.index}/${ip.address}',
+      ]..sort();
+      return addresses.join(',');
+    } on SocketException {
+      return null;
+    }
+  }
+
+  Stream<String?> _networkSnapshots() async* {
+    yield await _networkSignature();
+    yield* Stream<int>.periodic(
+      const Duration(seconds: 5),
+      (n) => n,
+    ).asyncMap((_) => _networkSignature());
+  }
+
+  @override
+  Stream<void> get networkChanges => _networkSnapshots()
+      .where((s) => s != null)
+      .distinct()
+      .skip(1)
+      .map((_) {});
+
+  Future<Map<String, ({int prefix, bool gateway})>> _networkProperties() async {
+    final properties = <String, ({int prefix, bool gateway})>{};
+    try {
+      final result = await Process.run(
+        systemExe(r'WindowsPowerShell\v1.0\powershell.exe'),
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          r'''
+[Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.OperationalStatus -eq 'Up' } | ForEach-Object {
+  $p = $_.GetIPProperties()
+  $hasGateway = [int][bool]($p.GatewayAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' -and $_.Address.ToString() -ne '0.0.0.0' })
+  $p.UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } | ForEach-Object {
+    '{0}/{1}/{2}' -f $_.Address, $_.PrefixLength, $hasGateway
+  }
+}''',
+        ],
+      );
+      for (final line in const LineSplitter().convert(
+        result.stdout.toString(),
+      )) {
+        final parts = line.trim().split('/');
+        if (parts.length != 3) continue;
+        final prefix = int.tryParse(parts[1]);
+        if (prefix != null && prefix > 0 && prefix <= 32) {
+          properties[parts.first] = (prefix: prefix, gateway: parts[2] == '1');
+        }
+      }
+    } on ProcessException {
+      return properties;
+    }
+    return properties;
+  }
+
+  @override
+  Future<HostInfo> inspect() async {
+    final nics = await NetworkInterface.list(
+      type: InternetAddressType.IPv4,
+      includeLoopback: true,
+    );
+    final properties = await _networkProperties();
+    final adapters = rankAdapters(
+      [
+        for (final nic in nics)
+          for (final address in nic.addresses)
+            if (properties.isEmpty || properties.containsKey(address.address))
+              Adapter(
+                address.address,
+                nic.name,
+                prefixLength: properties[address.address]?.prefix,
+              ),
+      ],
+      {
+        for (final e in properties.entries)
+          if (e.value.gateway) e.key,
+      },
+    );
+    final mic = await File(binFile('LyAudioMic.exe')).exists();
+    final server = await File(binFile('as-cmd.exe')).exists();
+    final usb = await _clientInstalled();
+    final driver = await Process.run(systemExe('reg.exe'), [
+      'query',
+      r'HKLM\SYSTEM\CurrentControlSet\Services\usbip2_ude',
+    ]);
+    final others = await foreignMic();
+    var endpoints = <Endpoint>[];
+    var endpointError = '';
+    if (server) {
+      try {
+        final process = await Process.start(binFile('as-cmd.exe'), [
+          '--list-endpoint-json',
+        ]);
+        final lines = process.stdout
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .join();
+        final errors = process.stderr
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .join();
+        final code = await process.exitCode.timeout(
+          const Duration(seconds: 8),
+          onTimeout: () {
+            process.kill();
+            throw TimeoutException('等待音频设备列表超时。');
+          },
+        );
+        final stdout = await lines;
+        final stderr = await errors;
+        if (code != 0) {
+          throw StateError(stderr.trim().isEmpty ? '无法枚举音频设备。' : stderr.trim());
+        }
+        final data = jsonDecode(stdout) as List;
+        endpoints = [
+          for (final e in data.whereType<Map>())
+            if (e['id'] is String && e['name'] is String)
+              Endpoint(e['id'], e['name'], system: e['isDefault'] == true),
+        ];
+      } catch (e) {
+        endpointError = e.toString();
+      }
+    }
+    return HostInfo(
+      name: Platform.localHostname,
+      adapters: adapters,
+      mic: mic,
+      server: server,
+      usbClient: usb,
+      driver: driver.exitCode == 0,
+      otherMic: others,
+      endpoints: endpoints,
+      endpointError: endpointError,
+    );
+  }
+
+  @override
+  Future<AudioProcess> start(
+    RouteKind route,
+    String address,
+    int port,
+    String endpoint,
+  ) async {
+    if (InternetAddress.tryParse(address)?.type != InternetAddressType.IPv4) {
+      throw const FormatException('请选择有效的 IPv4 地址。');
+    }
+    final mic = route == RouteKind.microphone;
+    if (mic && await foreignMic()) throw StateError('另一个麦克风接收器正在运行。');
+    final args = mic
+        ? [
+            'phone',
+            '--bind',
+            '$address:65529',
+            '--attach',
+            '--events-json',
+            '--stop-on-stdin-close',
+          ]
+        : [
+            '--bind=$address:$port',
+            '--endpoint=$endpoint',
+            '--events',
+            '--stop-on-stdin-close',
+          ];
+    final process = await Process.start(
+      binFile(mic ? 'LyAudioMic.exe' : 'as-cmd.exe'),
+      args,
+      workingDirectory: bin.path,
+    );
+    return _Child(process);
+  }
+}

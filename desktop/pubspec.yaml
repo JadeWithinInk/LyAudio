@@ -1,0 +1,19 @@
+name: lyaudio
+description: LyAudio Windows 与 Android 局域网音频应用
+publish_to: none
+version: 0.1.1+2
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

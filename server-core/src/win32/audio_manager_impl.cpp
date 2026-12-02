@@ -22,6 +22,7 @@
 
 #include <spdlog/spdlog.h>
 #include <wil/com.h>
+#include <wil/resource.h>
 #include <iostream>
 #include <vector>
 #include <cstdlib>
@@ -110,8 +111,10 @@ audio_manager_impl::~audio_manager_impl()
 
 } // namespace detail
 
-void audio_manager::do_loopback_recording(std::shared_ptr<network_manager> network_manager, const capture_config& config)
+void audio_manager::do_loopback_recording(std::shared_ptr<network_manager> network_manager, const capture_config& config,
+                                         const std::function<void()>& on_started)
 {
+    auto com = wil::CoInitializeEx(COINIT_MULTITHREADED);
     spdlog::info("endpoint_id: {}", config.endpoint_id);
 
     HRESULT hr;
@@ -121,24 +124,24 @@ void audio_manager::do_loopback_recording(std::shared_ptr<network_manager> netwo
     wil::com_ptr<IMMDevice> pEndpoint;
     if (config.endpoint_id.empty() || config.endpoint_id == "default") {
         hr = pEnumerator->GetDefaultAudioEndpoint(eRender, eConsole, &pEndpoint);
-        exit_on_failed(hr, "can't find default audio endpoint");
+        THROW_IF_FAILED_MSG(hr, "can't find default audio endpoint");
     } else {
         hr = pEnumerator->GetDevice(mbs_to_wchars(config.endpoint_id).c_str(), &pEndpoint);
-        exit_on_failed(hr);
+        THROW_IF_FAILED(hr);
     }
 
     wil::com_ptr<IPropertyStore> pProps;
     hr = pEndpoint->OpenPropertyStore(STGM_READ, &pProps);
-    exit_on_failed(hr);
+    THROW_IF_FAILED(hr);
     auto device_name = get_device_name(pProps.get());
     spdlog::info("select audio endpoint: {}", device_name);
 
     wil::com_ptr<IAudioClient> pAudioClient;
     hr = pEndpoint->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&pAudioClient);
-    exit_on_failed(hr);
+    THROW_IF_FAILED(hr);
 
     wil::unique_cotaskmem_ptr<WAVEFORMATEX> pMixFormat;
-    pAudioClient->GetMixFormat(wil::out_param(pMixFormat));
+    THROW_IF_FAILED(pAudioClient->GetMixFormat(wil::out_param(pMixFormat)));
     spdlog::info("default mix format:\n{}", *pMixFormat);
 
     wil::unique_cotaskmem_ptr<WAVEFORMATEX> pCaptureFormat;
@@ -150,8 +153,7 @@ void audio_manager::do_loopback_recording(std::shared_ptr<network_manager> netwo
     }
     
     if (config.encoding == encoding_t::encoding_invalid) {
-        spdlog::error("invalid encoding");
-        return;
+        throw std::runtime_error("Invalid capture encoding");
     } else if (config.encoding != encoding_t::encoding_default) {
         if (pCaptureFormat->wFormatTag == WAVE_FORMAT_EXTENSIBLE) {
             ((PWAVEFORMATEXTENSIBLE)pCaptureFormat.get())->SubFormat = config.encoding == encoding_t::encoding_f32 ? KSDATAFORMAT_SUBTYPE_IEEE_FLOAT : KSDATAFORMAT_SUBTYPE_PCM;
@@ -196,8 +198,7 @@ void audio_manager::do_loopback_recording(std::shared_ptr<network_manager> netwo
     wil::unique_cotaskmem_ptr<WAVEFORMATEX> pClosestMatchFormat;
     hr = pAudioClient->IsFormatSupported(AUDCLNT_SHAREMODE_SHARED, pCaptureFormat.get(), wil::out_param(pClosestMatchFormat));
     if (hr == AUDCLNT_E_UNSUPPORTED_FORMAT) {
-        spdlog::error("the capture format is not supported");
-        return;
+        throw std::runtime_error("The selected capture format is not supported");
     }
     else if (hr == S_FALSE) {
         spdlog::warn("the specified capture format is not supported, using a similar format");
@@ -207,7 +208,7 @@ void audio_manager::do_loopback_recording(std::shared_ptr<network_manager> netwo
         spdlog::info("the specified capture format is supported");
     }
     else {
-        exit_on_failed(hr);
+        THROW_IF_FAILED(hr);
     }
 
     set_format(_format, pCaptureFormat.get());
@@ -217,24 +218,25 @@ void audio_manager::do_loopback_recording(std::shared_ptr<network_manager> netwo
 
     REFERENCE_TIME hnsMinimumDevicePeriod = 0;
     hr = pAudioClient->GetDevicePeriod(nullptr, &hnsMinimumDevicePeriod);
-    exit_on_failed(hr);
+    THROW_IF_FAILED(hr);
 
     REFERENCE_TIME hnsRequestedDuration = REFTIMES_PER_SEC; // 1s buffer
     hr = pAudioClient->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, hnsRequestedDuration, 0, pCaptureFormat.get(), nullptr);
-    exit_on_failed(hr);
+    THROW_IF_FAILED(hr);
 
     UINT32 bufferFrameCount {};
     hr = pAudioClient->GetBufferSize(&bufferFrameCount);
-    exit_on_failed(hr);
+    THROW_IF_FAILED(hr);
 
     spdlog::info("buffer size: {}", bufferFrameCount);
 
     wil::com_ptr<IAudioCaptureClient> pCaptureClient;
     hr = pAudioClient->GetService(__uuidof(IAudioCaptureClient), (void**)&pCaptureClient);
-    exit_on_failed(hr);
+    THROW_IF_FAILED(hr);
 
     hr = pAudioClient->Start();
-    exit_on_failed(hr);
+    THROW_IF_FAILED(hr);
+    on_started();
 
     const std::chrono::milliseconds duration { hnsMinimumDevicePeriod / REFTIMES_PER_MILLISEC };
     spdlog::info("device period: {}ms", duration.count());
@@ -250,6 +252,7 @@ void audio_manager::do_loopback_recording(std::shared_ptr<network_manager> netwo
 
     timer.expires_at(std::chrono::steady_clock::now());
 
+    std::vector<BYTE> silence;
     do {
         timer.expires_at(timer.expiry() + duration);
         timer.wait(ec);
@@ -259,7 +262,7 @@ void audio_manager::do_loopback_recording(std::shared_ptr<network_manager> netwo
 
         UINT32 next_packet_size = 0;
         hr = pCaptureClient->GetNextPacketSize(&next_packet_size);
-        exit_on_failed(hr, "pCaptureClient->GetNextPacketSize");
+        THROW_IF_FAILED_MSG(hr, "pCaptureClient->GetNextPacketSize");
 
         if (next_packet_size == 0) {
             continue;
@@ -270,11 +273,15 @@ void audio_manager::do_loopback_recording(std::shared_ptr<network_manager> netwo
         DWORD dwFlags {};
 
         hr = pCaptureClient->GetBuffer(&pData, &numFramesAvailable, &dwFlags, nullptr, nullptr);
-        exit_on_failed(hr, "pCaptureClient->GetBuffer");
+        THROW_IF_FAILED_MSG(hr, "pCaptureClient->GetBuffer");
 
         int bytes_per_frame = pCaptureFormat->nBlockAlign;
         size_t count = numFramesAvailable * bytes_per_frame;
 
+        if (dwFlags & AUDCLNT_BUFFERFLAGS_SILENT) {
+            silence.assign(count, pCaptureFormat->wBitsPerSample == 8 ? 128 : 0);
+            pData = silence.data();
+        }
         network_manager->broadcast_audio_data((const char*)pData, count, pCaptureFormat->nBlockAlign);
 
 #ifdef DEBUG
@@ -284,7 +291,7 @@ void audio_manager::do_loopback_recording(std::shared_ptr<network_manager> netwo
 #endif // DEBUG
 
         hr = pCaptureClient->ReleaseBuffer(numFramesAvailable);
-        exit_on_failed(hr, "pCaptureClient->ReleaseBuffer");
+        THROW_IF_FAILED_MSG(hr, "pCaptureClient->ReleaseBuffer");
 
     } while (!_stopped);
 }

@@ -97,8 +97,10 @@ audio_manager_impl::~audio_manager_impl()
 
 } // namespace detail
 
-void audio_manager::do_loopback_recording(std::shared_ptr<network_manager> network_manager, const capture_config& config)
+void audio_manager::do_loopback_recording(std::shared_ptr<network_manager> network_manager, const capture_config& config,
+                                         const std::function<void()>& on_started)
 {
+    on_started();
     std::string selected_endpoint_id = config.endpoint_id;
     if (selected_endpoint_id.empty() || selected_endpoint_id == "default") {
         selected_endpoint_id = get_default_endpoint();
