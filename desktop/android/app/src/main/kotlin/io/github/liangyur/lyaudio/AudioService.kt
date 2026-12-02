@@ -85,7 +85,7 @@ class AudioService : Service() {
     private fun attempt(route: Route, retry: Int) {
         lateinit var link: AudioLink
         var connected = false
-        link = AudioLink(route, {
+        link = AudioLink(applicationContext, route, {
             main.post {
                 if (current === link) {
                     connected = true

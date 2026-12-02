@@ -37,6 +37,18 @@ class FakeChild implements AudioProcess {
 class FakeRuntime implements DesktopRuntime {
   static const addr = '192.168.1.10';
   bool external = false;
+  List<Adapter> adapters = const [Adapter(addr, 'Ethernet')];
+  final advertised = <(String?, int)>[];
+  bool discoveryClosed = false;
+  @override
+  Stream<void> get networkChanges => const Stream.empty();
+  @override
+  Future<void> advertise(Adapter? adapter, int port) async {
+    advertised.add((adapter?.address, port));
+  }
+
+  @override
+  void stopDiscovery() => discoveryClosed = true;
   final processes = <RouteKind, FakeChild>{};
   Map<String, dynamic> saved = {};
   @override
@@ -44,7 +56,7 @@ class FakeRuntime implements DesktopRuntime {
   @override
   Future<HostInfo> inspect() async => HostInfo(
     name: 'studio',
-    adapters: const [Adapter(addr, 'Ethernet')],
+    adapters: adapters,
     mic: true,
     server: true,
     usbClient: true,
@@ -75,6 +87,31 @@ class FakeRuntime implements DesktopRuntime {
 Future<void> settle() => Future<void>.delayed(Duration.zero);
 
 void main() {
+  test(
+    'automatic network follows the preferred LAN, manual selection persists',
+    () async {
+      const other = Adapter('192.168.2.10', 'Wi-Fi');
+      final rt = FakeRuntime()..saved = {'address': '127.0.0.1'};
+      final d = DeskController(rt);
+      await d.initialize();
+      expect(d.address, FakeRuntime.addr);
+      expect(rt.advertised.last, (FakeRuntime.addr, 65530));
+      rt.adapters = [other, ...rt.adapters];
+      await d.refresh();
+      expect(d.address, other.address);
+      d.configure(ip: FakeRuntime.addr, serverPort: 65001);
+      await d.refresh();
+      expect(rt.advertised.last, (FakeRuntime.addr, 65001));
+      await d.shutdown();
+      expect(rt.discoveryClosed, isTrue);
+      final reopened = DeskController(rt);
+      await reopened.initialize();
+      expect(reopened.address, FakeRuntime.addr);
+      reopened.configure(ip: '');
+      expect(reopened.address, other.address);
+      await reopened.shutdown();
+    },
+  );
   test('physical LAN has priority with and without a gateway', () {
     const list = [
       Adapter('172.31.48.1', 'vEthernet (Default Switch)'),
@@ -149,11 +186,7 @@ void main() {
       'port': 65530,
     });
     for (final p in [3000, 3001]) {
-      child.event({
-        'event': 'connected',
-        'address': '192.168.1.20',
-        'port': p,
-      });
+      child.event({'event': 'connected', 'address': '192.168.1.20', 'port': p});
     }
     child.event({
       'event': 'disconnected',

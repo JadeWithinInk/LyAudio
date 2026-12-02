@@ -22,6 +22,7 @@ class TestMobileHost implements MobileHost {
   };
   Map<String, dynamic>? lastStart;
   Completer<dynamic>? delayed;
+  Completer<dynamic>? delayedScan;
   @override
   Stream<dynamic> get events => emitter.stream;
   @override
@@ -36,7 +37,7 @@ class TestMobileHost implements MobileHost {
         preferences.addAll(values!);
         return null;
       case 'discover':
-        return discovery;
+        return delayedScan?.future ?? discovery;
       case 'start':
         if (denyMic && values!['route'] == 'microphone') {
           throw PlatformException(code: 'permission_denied');
@@ -151,6 +152,7 @@ void main() {
       expect(PhoneDesk.validHost('foo_bar'), isFalse);
       expect(PhoneDesk.validHost('0.0.0.0'), isFalse);
       d.dispose();
+      h.discovery.clear();
       final restored = PhoneDesk(h);
       await restored.initialize();
       expect(restored.address, '192.168.1.9');
@@ -172,13 +174,11 @@ void main() {
     final d = PhoneDesk(h);
     await tester.pumpWidget(PhoneApp(desk: d));
     await tester.pumpAndSettle();
+    expect(find.text('192.168.1.9'), findsOneWidget);
+    expect(h.lastStart, isNull);
     await tester.tap(find.text('开始发送'));
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-    await tester.tap(find.text('搜索局域网'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('192.168.1.9'));
-    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
     expect(h.lastStart!['port'], 65529);
     expect(find.text('连接中'), findsOneWidget);
     h.update('active');
@@ -200,4 +200,150 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await h.emitter.close();
   });
+
+  test('multiple computers use the previous host and advertised port, other networks require a choice', () async {
+    final h = TestMobileHost()
+      ..preferences.addAll({'host': '192.168.0.10', 'port': 64001});
+    h.discovery.addAll([
+      {'host': '192.168.0.10', 'port': 64002},
+      {'host': '192.168.0.20', 'port': 65530},
+    ]);
+    final d = PhoneDesk(h);
+    await d.initialize();
+    expect(d.address, '192.168.0.10');
+    expect(d.port, 64002);
+    h.discovery.first = {'host': '10.0.0.1', 'port': 65530};
+    await d.refresh();
+    expect(d.address, isEmpty);
+    expect(d.candidates.length, 2);
+    expect(await d.start(PhoneRoute.microphone), false);
+    expect(h.lastStart, isNull);
+    await d.target('192.168.0.20', 65530);
+    await d.refresh();
+    expect(d.address, '192.168.0.20');
+    h.discovery.removeLast();
+    await d.refresh();
+    expect(d.address, '10.0.0.1');
+    expect(h.preferences['host'], '10.0.0.1');
+    expect(h.lastStart, isNull);
+    d.dispose();
+    await h.emitter.close();
+  });
+
+  test('start discovers a newly available PC and a late scan cannot overwrite a manual choice', () async {
+    final h = TestMobileHost();
+    final d = PhoneDesk(h);
+    await d.initialize();
+    final scanCount = h.calls.where((m) => m == 'discover').length;
+    h.delayedScan = Completer<dynamic>();
+    final a = d.discover();
+    final b = d.discover();
+    final r = d.refresh();
+    await Future<void>.delayed(Duration.zero);
+    expect(h.calls.where((m) => m == 'discover').length, scanCount + 1);
+    await d.target('manual.local', 64444);
+    h.delayedScan!.complete([
+      {'host': '192.168.10.10', 'port': 65530},
+    ]);
+    await Future.wait([a, b, r]);
+    expect(d.address, 'manual.local');
+    expect(d.port, 64444);
+    expect(h.lastStart, isNull);
+    d.dispose();
+    await h.emitter.close();
+
+    final h2 = TestMobileHost();
+    final d2 = PhoneDesk(h2);
+    await d2.initialize();
+    expect(await d2.start(PhoneRoute.microphone), false);
+    expect(h2.lastStart, isNull);
+    h2.discovery.add({'host': '192.168.10.10', 'port': 65530});
+    expect(await d2.start(PhoneRoute.microphone), true);
+    expect(h2.lastStart?['host'], '192.168.10.10');
+    final before = h2.calls.where((m) => m == 'discover').length;
+    await d2.refresh();
+    expect(h2.calls.where((m) => m == 'discover').length, before);
+    expect(PhoneDesk.validPort(65527), false);
+    d2.dispose();
+    await h2.emitter.close();
+  });
+
+  test('stale discovery cannot change a target after a native session becomes active', () async {
+    final h = TestMobileHost()
+      ..preferences.addAll({'host': '192.168.0.5', 'port': 65530});
+    final d = PhoneDesk(h);
+    await d.initialize();
+    h.delayedScan = Completer<dynamic>();
+    final scanning = d.discover();
+    h.state['host'] = '192.168.0.5';
+    h.update('active');
+    h.delayedScan!.complete([
+      {'host': '10.0.0.9', 'port': 64001},
+    ]);
+    await scanning;
+    expect(d.address, '192.168.0.5');
+    expect(d.phase, PhonePhase.active);
+    d.dispose();
+    await h.emitter.close();
+  });
+
+  testWidgets(
+    'returning to the foreground discovers a changed IP without starting audio',
+    (tester) async {
+      final h = TestMobileHost()
+        ..discovery.add({'host': '192.168.1.8', 'port': 65530});
+      final d = PhoneDesk(h);
+      await tester.pumpWidget(PhoneApp(desk: d));
+      await tester.pumpAndSettle();
+      expect(d.address, '192.168.1.8');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      h.discovery.first = {'host': '192.168.1.12', 'port': 64500};
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(d.address, '192.168.1.12');
+      expect(d.port, 64500);
+      expect(h.lastStart, isNull);
+      await tester.pumpWidget(const SizedBox());
+      await h.emitter.close();
+    },
+  );
+
+  testWidgets(
+    'picker starts with discovered PCs and only opens address input on request',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 800);
+      addTearDown(tester.view.reset);
+      final h = TestMobileHost()
+        ..discovery.addAll([
+          {'host': '192.168.0.4', 'port': 65530},
+          {'host': '192.168.0.5', 'port': 64001},
+        ]);
+      final d = PhoneDesk(h);
+      await tester.pumpWidget(PhoneApp(desk: d));
+      await tester.pumpAndSettle();
+      expect(d.address, isEmpty);
+      expect(h.lastStart, isNull);
+      await tester.tap(find.text('选择电脑'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextFormField), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('192.168.0.5'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('手动填写'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextFormField), findsNWidgets(2));
+      await tester.enterText(find.byType(TextFormField).first, 'my-pc.local');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(d.address, 'my-pc.local');
+      expect(h.lastStart, isNull);
+      await tester.pumpWidget(const SizedBox());
+      await h.emitter.close();
+    },
+  );
 }

@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'lan_discovery.dart';
+
 enum RouteKind { microphone, computer }
 
 class Adapter {
-  const Adapter(this.address, this.name);
+  const Adapter(this.address, this.name, {this.prefixLength});
+  final int? prefixLength;
   final String address;
   final String name;
 }
@@ -45,6 +48,9 @@ abstract interface class AudioProcess {
 
 abstract interface class DesktopRuntime {
   Future<HostInfo> inspect();
+  Stream<void> get networkChanges;
+  Future<void> advertise(Adapter? adapter, int port);
+  void stopDiscovery();
   Future<bool> foreignMic();
   Future<AudioProcess> start(
     RouteKind route,
@@ -173,7 +179,59 @@ class WindowsRuntime implements DesktopRuntime {
         return rank != 0 ? rank : a.name.compareTo(b.name);
       });
 
-  Future<Set<String>> _gatewayAddresses() async {
+  final _discovery = LanDiscoveryResponder();
+
+  @override
+  Future<void> advertise(Adapter? adapter, int port) async {
+    if (adapter == null || InternetAddress(adapter.address).isLoopback) {
+      _discovery.stop();
+      return;
+    }
+    final prefix = adapter.prefixLength;
+    if (prefix == null || prefix == 0) {
+      _discovery.stop();
+      throw StateError('无法读取所选网卡的子网前缀');
+    }
+    await _discovery.configure(
+      address: adapter.address,
+      prefixLength: prefix,
+      playbackPort: port,
+    );
+  }
+
+  @override
+  void stopDiscovery() => _discovery.stop();
+
+  static Future<String?> _networkSignature() async {
+    try {
+      final nics = await NetworkInterface.list(type: InternetAddressType.IPv4);
+      final addresses = [
+        for (final nic in nics)
+          for (final ip in nic.addresses) '${nic.index}/${ip.address}',
+      ]..sort();
+      return addresses.join(',');
+    } on SocketException {
+      return null;
+    }
+  }
+
+  Stream<String?> _networkSnapshots() async* {
+    yield await _networkSignature();
+    yield* Stream<int>.periodic(
+      const Duration(seconds: 5),
+      (n) => n,
+    ).asyncMap((_) => _networkSignature());
+  }
+
+  @override
+  Stream<void> get networkChanges => _networkSnapshots()
+      .where((s) => s != null)
+      .distinct()
+      .skip(1)
+      .map((_) {});
+
+  Future<Map<String, ({int prefix, bool gateway})>> _networkProperties() async {
+    final properties = <String, ({int prefix, bool gateway})>{};
     try {
       final result = await Process.run(
         systemExe(r'WindowsPowerShell\v1.0\powershell.exe'),
@@ -182,24 +240,29 @@ class WindowsRuntime implements DesktopRuntime {
           '-NonInteractive',
           '-Command',
           r'''
-[Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | ForEach-Object {
+[Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.OperationalStatus -eq 'Up' } | ForEach-Object {
   $p = $_.GetIPProperties()
-  if ($p.GatewayAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' -and $_.Address.ToString() -ne '0.0.0.0' }) {
-    $p.UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } | ForEach-Object { $_.Address.ToString() }
+  $hasGateway = [int][bool]($p.GatewayAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' -and $_.Address.ToString() -ne '0.0.0.0' })
+  $p.UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } | ForEach-Object {
+    '{0}/{1}/{2}' -f $_.Address, $_.PrefixLength, $hasGateway
   }
 }''',
         ],
       );
-      if (result.exitCode == 0) {
-        return const LineSplitter()
-            .convert(result.stdout.toString())
-            .map((v) => v.trim())
-            .toSet();
+      for (final line in const LineSplitter().convert(
+        result.stdout.toString(),
+      )) {
+        final parts = line.trim().split('/');
+        if (parts.length != 3) continue;
+        final prefix = int.tryParse(parts[1]);
+        if (prefix != null && prefix > 0 && prefix <= 32) {
+          properties[parts.first] = (prefix: prefix, gateway: parts[2] == '1');
+        }
       }
     } on ProcessException {
-      return {};
+      return properties;
     }
-    return {};
+    return properties;
   }
 
   @override
@@ -208,10 +271,23 @@ class WindowsRuntime implements DesktopRuntime {
       type: InternetAddressType.IPv4,
       includeLoopback: true,
     );
-    final adapters = rankAdapters([
-      for (final nic in nics)
-        for (final address in nic.addresses) Adapter(address.address, nic.name),
-    ], await _gatewayAddresses());
+    final properties = await _networkProperties();
+    final adapters = rankAdapters(
+      [
+        for (final nic in nics)
+          for (final address in nic.addresses)
+            if (properties.isEmpty || properties.containsKey(address.address))
+              Adapter(
+                address.address,
+                nic.name,
+                prefixLength: properties[address.address]?.prefix,
+              ),
+      ],
+      {
+        for (final e in properties.entries)
+          if (e.value.gateway) e.key,
+      },
+    );
     final mic = await File(binFile('LyAudioMic.exe')).exists();
     final server = await File(binFile('as-cmd.exe')).exists();
     final usb = await _clientInstalled();

@@ -128,6 +128,8 @@ class _DeskHomeState extends State<DeskHome> {
                     ],
                   ),
                 ),
+                if (desk.discoveryError.isNotEmpty)
+                  Text(desk.discoveryError, style: TextStyle(color: s.warn)),
                 if (desk.notice.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),

@@ -1,6 +1,7 @@
 package io.github.liangyur.lyaudio
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -27,7 +28,7 @@ internal data class Route(val name: String, val host: String, val port: Int) {
     val mic: Boolean get() = name == "microphone"
 }
 
-internal class AudioLink(private val route: Route, private val onActive: () -> Unit, private val onPeak: (Double) -> Unit) {
+internal class AudioLink(private val context: Context, private val route: Route, private val onActive: () -> Unit, private val onPeak: (Double) -> Unit) {
     private val tcp = Socket()
     @Volatile private var udp: DatagramSocket? = null
     @Volatile private var closed = false
@@ -55,11 +56,14 @@ internal class AudioLink(private val route: Route, private val onActive: () -> U
         try {
             if (closed) return
             tcp.tcpNoDelay = true
-            tcp.connect(InetSocketAddress(route.host, route.port), 4000)
+            val peer = InetSocketAddress(route.host, route.port)
+            val lan = LanDiscovery.matchingNetwork(context, peer.address)
+            lan?.bindSocket(tcp)
+            tcp.connect(peer, 4000)
             tcp.soTimeout = 5000
             val input = DataInputStream(tcp.getInputStream())
             val out = DataOutputStream(tcp.getOutputStream())
-            if (route.mic) mic(input, out) else play(input, out)
+            if (route.mic) mic(input, out) else play(input, out, lan)
             failure.get()?.let { throw it }
         } catch (e: IOException) {
             throw failure.get() ?: IOException("$stage（${route.host}:${route.port}）：${e.localizedMessage ?: e.javaClass.simpleName}", e)
@@ -117,7 +121,7 @@ internal class AudioLink(private val route: Route, private val onActive: () -> U
         }
     }
 
-    private fun play(input: DataInputStream, out: DataOutputStream) {
+    private fun play(input: DataInputStream, out: DataOutputStream, lan: android.net.Network?) {
         stage = "协商电脑播放格式"
         val spec = Wire.format(input, out)
         val mask = channelMask(spec.channels)
@@ -144,6 +148,7 @@ internal class AudioLink(private val route: Route, private val onActive: () -> U
             DatagramSocket(null).use { socket ->
                 udp = socket
                 if (closed) return
+                lan?.bindSocket(socket)
                 socket.bind(InetSocketAddress(tcp.localAddress, 0))
                 socket.connect(tcp.inetAddress, route.port)
                 socket.soTimeout = 250

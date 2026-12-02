@@ -410,6 +410,7 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext c) {
     final s = Steel.of(c), host = desk.host;
     final addresses = {
+      '': '自动选择局域网',
       for (final a in host?.adapters ?? <Adapter>[])
         a.address: '${a.address}  ·  ${a.name}',
     };
@@ -425,7 +426,10 @@ class SettingsPage extends StatelessWidget {
               const SizedBox(height: 16),
               ChoiceField<String>(
                 label: '监听网卡',
-                current: addresses[desk.address] ?? '尚无可用地址',
+                current: desk.preferredAddress == null
+                    ? '自动选择局域网 · ${desk.address.isEmpty ? '等待网络' : desk.address}'
+                    : addresses[desk.preferredAddress] ??
+                          '原网卡不可用 · ${desk.address}',
                 options: addresses,
                 onPicked: desk.mic.busy || desk.computer.busy
                     ? null
@@ -536,7 +540,7 @@ class SettingsPage extends StatelessWidget {
               onChanged: (s) => update(() => value = s),
               decoration: InputDecoration(
                 labelText: 'TCP / UDP',
-                helperText: '范围 1–65535，65528 和 65529 已保留。',
+                helperText: '范围 1–65535，65527–65529 已保留。',
                 errorText: valid ? null : '请输入可用端口。',
               ),
             ),

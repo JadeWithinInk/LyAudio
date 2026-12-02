@@ -48,6 +48,15 @@ class PhoneDesk extends ChangeNotifier {
       preferencesError = '';
   int peerPort = 65529, port = 65530;
   bool light = false, permissionDenied = false, pending = false, ready = false;
+  List<TargetPc> candidates = const [];
+  String discoveryError = '';
+  bool scanned = false, resolvingStart = false;
+  bool get scanning => _scan != null;
+  TargetPc? _remembered;
+  Future<List<TargetPc>>? _scan;
+  Future<void>? _boot, _refresh;
+  bool _loaded = false;
+  int _selectionEpoch = 0;
   bool get streaming =>
       phase == PhonePhase.active || phase == PhonePhase.connecting;
   StreamSubscription<dynamic>? _subscription;
@@ -58,7 +67,9 @@ class PhoneDesk extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> initialize() async {
+  Future<void> initialize() => _boot ??= _initialize();
+
+  Future<void> _initialize() async {
     _subscription = host.events.listen(
       _consume,
       onError: (Object error) {
@@ -71,22 +82,41 @@ class PhoneDesk extends ChangeNotifier {
       final prefs = await host.invoke('loadPreferences');
       if (_disposed) return;
       if (prefs is Map) {
-        if (prefs['host'] is String && validHost(prefs['host'])) {
-          address = prefs['host'];
-        }
-        if (prefs['port'] is int && validPort(prefs['port'])) {
-          port = prefs['port'];
+        if (_remembered == null) {
+          if (prefs['port'] is int && validPort(prefs['port'])) {
+            port = prefs['port'];
+          }
+          if (prefs['host'] is String && validHost(prefs['host'])) {
+            address = (prefs['host'] as String).trim();
+            _remembered = TargetPc(address, port);
+          }
         }
         light = prefs['lightTheme'] == true;
       }
     } catch (e) {
       preferencesError = '偏好读取失败：${_describe(e)}';
     }
+    _loaded = true;
+    await refresh();
+  }
+
+  Future<void> refresh() {
+    if (!_loaded) return initialize();
+    return _refresh ??= _refreshHost().whenComplete(() {
+      _refresh = null;
+    });
+  }
+
+  Future<void> _refreshHost() async {
+    final selection = _selectionEpoch;
     await sync();
+    if (!_disposed && selection == _selectionEpoch && !streaming && !pending) {
+      await discover();
+    }
   }
 
   static bool validPort(int value) =>
-      value > 0 && value <= 65535 && value != 65528 && value != 65529;
+      value > 0 && value <= 65535 && (value < 65527 || value > 65529);
   static bool validHost(String text) {
     final value = text.trim();
     if (value.isEmpty || value.length > 253) return false;
@@ -154,6 +184,9 @@ class PhoneDesk extends ChangeNotifier {
         .where((p) => p.name == data['state'])
         .firstOrNull;
     if (nextRoute == null || nextPhase == null) return false;
+    if (nextPhase == PhonePhase.connecting || nextPhase == PhonePhase.active) {
+      _selectionEpoch++;
+    }
     if (nextRoute != route || nextPhase != PhonePhase.active) peak.value = null;
     route = nextRoute;
     phase = nextPhase;
@@ -185,10 +218,19 @@ class PhoneDesk extends ChangeNotifier {
     if (!validHost(next) || !validPort(playPort)) {
       throw const FormatException('请输入电脑的有效主机地址和播放端口。');
     }
-    address = next.trim();
-    port = playPort;
+    if (_disposed || streaming || pending) return;
+    _selectionEpoch++;
+    await _select(TargetPc(next.trim(), playPort));
+  }
+
+  Future<void> _select(TargetPc target) async {
+    final changed =
+        _remembered?.host != target.host || _remembered?.port != target.port;
+    _remembered = target;
+    address = target.host;
+    port = target.port;
     _changed();
-    await _preferences({'host': address, 'port': port});
+    if (changed) await _preferences({'host': address, 'port': port});
   }
 
   Future<void> theme(bool value) {
@@ -197,7 +239,57 @@ class PhoneDesk extends ChangeNotifier {
     return _preferences({'lightTheme': value});
   }
 
-  Future<List<TargetPc>> discover() async {
+  Future<List<TargetPc>> discover() {
+    if (_disposed || streaming || pending) return Future.value(candidates);
+    if (_scan != null) return _scan!;
+    final completion = Completer<List<TargetPc>>();
+    _scan = completion.future;
+    discoveryError = '';
+    final selection = _selectionEpoch;
+    _changed();
+    unawaited(_scanDevices(completion, selection));
+    return completion.future;
+  }
+
+  Future<void> _scanDevices(
+    Completer<List<TargetPc>> completion,
+    int selection,
+  ) async {
+    try {
+      final found = await _discoverDevices();
+      if (!_disposed) {
+        candidates = found;
+        if (_selectionEpoch == selection && !streaming && !pending) {
+          final previous = _remembered;
+          final sameHost = found.where((t) => t.host == previous?.host);
+          final match =
+              sameHost.where((t) => t.port == previous?.port).firstOrNull ??
+              sameHost.singleOrNull ??
+              found.singleOrNull;
+          if (match != null) {
+            await _select(match);
+          } else if (found.length > 1) {
+            address = '';
+          } else if (previous != null) {
+            address = previous.host;
+            port = previous.port;
+          }
+        }
+      }
+    } catch (e) {
+      if (!_disposed) {
+        discoveryError = _describe(e);
+        candidates = const [];
+      }
+    } finally {
+      scanned = true;
+      _scan = null;
+      completion.complete(candidates);
+      _changed();
+    }
+  }
+
+  Future<List<TargetPc>> _discoverDevices() async {
     final result = await host.invoke('discover');
     if (result is! List) throw const FormatException('无法读取发现结果。');
     final seen = <String>{};
@@ -215,18 +307,28 @@ class PhoneDesk extends ChangeNotifier {
     return matches;
   }
 
-  Future<void> start(PhoneRoute next) async {
-    if (pending ||
-        !ready ||
-        !validHost(address) ||
-        (streaming && route == next)) {
-      return;
+  Future<bool> start(PhoneRoute next) async {
+    if (!_loaded && !_disposed) await initialize();
+    if (pending || resolvingStart || !ready || (streaming && route == next)) {
+      return true;
     }
-    await _command('start', {
-      'route': next.wire,
-      'host': address,
-      'port': next == PhoneRoute.microphone ? 65529 : port,
-    });
+    resolvingStart = true;
+    _changed();
+    try {
+      if (!streaming && (address.isEmpty || scanning)) await discover();
+      if (_disposed || !ready || (streaming && route == next)) return true;
+      if (!validHost(address)) return false;
+      _selectionEpoch++;
+      await _command('start', {
+        'route': next.wire,
+        'host': address,
+        'port': next == PhoneRoute.microphone ? 65529 : port,
+      });
+      return true;
+    } finally {
+      resolvingStart = false;
+      _changed();
+    }
   }
 
   Future<void> stop() async {

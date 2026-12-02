@@ -24,6 +24,10 @@ class DeskController extends ChangeNotifier {
   final computer = Session();
   HostInfo? host;
   String address = '', endpoint = 'default', notice = '';
+  String? preferredAddress;
+  String discoveryError = '';
+  StreamSubscription<void>? _networks;
+  int _discoveryRevision = 0;
   int port = 65530;
   bool light = false, refreshing = false, externalMic = false, closing = false;
   Future<void> _write = Future.value();
@@ -33,7 +37,9 @@ class DeskController extends ChangeNotifier {
   Future<void> initialize() async {
     try {
       final saved = await runtime.load();
-      if (saved['address'] is String) address = saved['address'];
+      if (saved['preferredAddress'] is String) {
+        preferredAddress = saved['preferredAddress'];
+      }
       if (saved['endpoint'] is String) endpoint = saved['endpoint'];
       if (saved['port'] is int && validPort(saved['port'])) {
         port = saved['port'];
@@ -42,6 +48,8 @@ class DeskController extends ChangeNotifier {
     } catch (e) {
       notice = '读取偏好设置失败：$e';
     }
+    if (closing) return;
+    _networks = runtime.networkChanges.listen((_) => unawaited(refresh()));
     await refresh();
   }
 
@@ -54,11 +62,8 @@ class DeskController extends ChangeNotifier {
       if (closing) return;
       host = current;
       externalMic = current.otherMic && !mic.busy;
-      if (!current.adapters.any((e) => e.address == address) &&
-          !mic.busy &&
-          !computer.busy) {
-        address = current.adapters.firstOrNull?.address ?? '';
-      }
+      if (!mic.busy && !computer.busy) _selectAddress();
+      await _advertise();
     } catch (e) {
       notice = '无法刷新设备：$e';
     } finally {
@@ -67,8 +72,40 @@ class DeskController extends ChangeNotifier {
     }
   }
 
+  void _selectAddress() {
+    final adapters = host?.adapters ?? const <Adapter>[];
+    address =
+        adapters
+            .where((a) => a.address == preferredAddress)
+            .firstOrNull
+            ?.address ??
+        adapters.firstOrNull?.address ??
+        '';
+  }
+
+  Future<void> _advertise() async {
+    final rev = ++_discoveryRevision;
+    var error = '';
+    try {
+      final adapter = host?.adapters
+          .where((a) => a.address == address)
+          .firstOrNull;
+      await runtime.advertise(adapter, port);
+    } catch (e) {
+      error = '手机自动发现暂不可用：$e';
+    }
+    if (!closing && rev == _discoveryRevision && discoveryError != error) {
+      discoveryError = error;
+      notifyListeners();
+    }
+  }
+
   static bool validPort(int value) =>
-      value > 0 && value <= 65535 && value != 65529 && value != 65528;
+      value > 0 &&
+      value <= 65535 &&
+      value != 65529 &&
+      value != 65528 &&
+      value != 65527;
 
   void configure({
     String? ip,
@@ -76,19 +113,22 @@ class DeskController extends ChangeNotifier {
     int? serverPort,
     bool? lightTheme,
   }) {
+    final oldAddress = address, oldPort = port;
     if (ip != null &&
         !mic.busy &&
         !computer.busy &&
-        host?.adapters.any((a) => a.address == ip) == true) {
-      address = ip;
+        (ip.isEmpty || host?.adapters.any((a) => a.address == ip) == true)) {
+      preferredAddress = ip.isEmpty ? null : ip;
+      _selectAddress();
     }
     if (device != null && !computer.busy) endpoint = device;
     if (serverPort != null && validPort(serverPort) && !computer.busy) {
       port = serverPort;
     }
     if (lightTheme != null) light = lightTheme;
+    if (oldAddress != address || oldPort != port) unawaited(_advertise());
     final prefs = {
-      'address': address,
+      'preferredAddress': preferredAddress,
       'endpoint': endpoint,
       'port': port,
       'light': light,
@@ -178,7 +218,13 @@ class DeskController extends ChangeNotifier {
     state.peers.clear();
     if (!closing) state.peak.value = null;
     state.phase = Phase.idle;
-    if (!closing) notifyListeners();
+    if (!closing) {
+      if (!mic.busy && !computer.busy) {
+        _selectAddress();
+        unawaited(_advertise());
+      }
+      notifyListeners();
+    }
   }
 
   void _event(RouteKind route, Session state, Map<String, dynamic> data) {
@@ -239,6 +285,8 @@ class DeskController extends ChangeNotifier {
 
   Future<void> shutdown() async {
     closing = true;
+    runtime.stopDiscovery();
+    await _networks?.cancel();
     await Future.wait([
       stop(RouteKind.microphone),
       stop(RouteKind.computer),
@@ -249,6 +297,8 @@ class DeskController extends ChangeNotifier {
   @override
   void dispose() {
     closing = true;
+    runtime.stopDiscovery();
+    unawaited(_networks?.cancel());
     mic.peak.dispose();
     computer.peak.dispose();
     super.dispose();

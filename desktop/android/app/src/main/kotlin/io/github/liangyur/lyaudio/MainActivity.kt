@@ -82,7 +82,7 @@ class MainActivity : FlutterActivity() {
                     if (discoveryRunning) { result.error("busy", "正在搜索局域网设备", null); return }
                     discoveryRunning = true
                     thread(name = "lyaudio-discovery") {
-                        val found = runCatching { Wire.discover() }
+                        val found = runCatching { LanDiscovery.discover(applicationContext) }
                         runOnUiThread {
                             discoveryRunning = false
                             if (methods != null) found.fold(result::success) { result.error("discovery_failed", it.localizedMessage, null) }

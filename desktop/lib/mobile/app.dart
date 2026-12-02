@@ -25,7 +25,7 @@ class _PhoneAppState extends State<PhoneApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(widget.desk.sync());
+    if (state == AppLifecycleState.resumed) unawaited(widget.desk.refresh());
   }
 
   @override
@@ -106,8 +106,8 @@ class _PhoneHomeState extends State<PhoneHome> {
             ),
             const Spacer(),
             IconButton(
-              tooltip: '刷新服务状态',
-              onPressed: desk.pending ? null : desk.sync,
+              tooltip: '刷新服务和局域网电脑',
+              onPressed: desk.pending || desk.scanning ? null : desk.refresh,
               icon: const Icon(Icons.refresh_rounded, size: 19),
             ),
           ],
@@ -316,24 +316,30 @@ class _PhoneRoutePanel extends StatelessWidget {
                 ),
               const SizedBox(height: 14),
               FilledButton.icon(
-                onPressed: !desk.ready || desk.pending
+                onPressed: !desk.ready || desk.pending || desk.resolvingStart
                     ? null
                     : () async {
                         if (running) {
                           await desk.stop();
                           return;
                         }
-                        if (desk.address.isEmpty &&
-                            !await chooseComputer(c, desk)) {
-                          return;
+                        if (!await desk.start(route) && c.mounted) {
+                          if (await chooseComputer(c, desk) && c.mounted) {
+                            await desk.start(route);
+                          }
                         }
-                        if (c.mounted) await desk.start(route);
                       },
                 icon: Icon(
                   running ? Icons.stop_rounded : Icons.play_arrow_rounded,
                   size: 18,
                 ),
-                label: Text(desk.pending ? '请稍候…' : label),
+                label: Text(
+                  desk.resolvingStart && desk.scanning
+                      ? '正在查找电脑…'
+                      : desk.pending
+                      ? '请稍候…'
+                      : label,
+                ),
               ),
             ],
           ),
@@ -352,7 +358,13 @@ class _PhoneRoutePanel extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          address.isEmpty ? '尚未选择' : address,
+                          address.isNotEmpty
+                              ? address
+                              : desk.scanning
+                              ? '正在搜索局域网…'
+                              : desk.candidates.isEmpty
+                              ? '未发现电脑'
+                              : '请选择电脑',
                           style: address.isEmpty
                               ? TextStyle(color: s.muted, fontSize: 14)
                               : mono(c, size: 20, weight: FontWeight.w600),
@@ -366,13 +378,33 @@ class _PhoneRoutePanel extends StatelessWidget {
                     ),
                   ),
                   TextButton(
-                    onPressed: desk.streaming || desk.pending
+                    onPressed:
+                        desk.streaming || desk.pending || desk.resolvingStart
                         ? null
                         : () => chooseComputer(c, desk),
                     child: const Text('选择电脑'),
                   ),
                 ],
               ),
+              if (!desk.streaming &&
+                  !desk.scanning &&
+                  address.isEmpty &&
+                  desk.candidates.length > 1)
+                for (final pc in desk.candidates)
+                  Material(
+                    type: MaterialType.transparency,
+                    child: ListTile(
+                      leading: const Icon(
+                        Icons.desktop_windows_outlined,
+                        size: 18,
+                      ),
+                      title: Text(pc.host, style: mono(c)),
+                      subtitle: Text('播放端口 ${pc.port}'),
+                      onTap: desk.resolvingStart
+                          ? null
+                          : () => desk.target(pc.host, pc.port),
+                    ),
+                  ),
             ],
           ),
         ),
