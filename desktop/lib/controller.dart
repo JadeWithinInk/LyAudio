@@ -7,6 +7,8 @@ import 'runtime.dart';
 
 enum Phase { idle, starting, listening, stopping }
 
+enum EchoState { waiting, active, bypass }
+
 class Session {
   Phase phase = Phase.idle;
   AudioProcess? process;
@@ -24,6 +26,10 @@ class DeskController extends ChangeNotifier {
   final computer = Session();
   HostInfo? host;
   String address = '', endpoint = 'default', notice = '';
+  bool echoCancellation = true;
+  String echoReference = 'default', echoMessage = '';
+  EchoState? echoState;
+  bool get canConfigureEcho => !mic.busy && !externalMic;
   String? preferredAddress;
   String discoveryError = '';
   StreamSubscription<void>? _networks;
@@ -41,6 +47,12 @@ class DeskController extends ChangeNotifier {
         preferredAddress = saved['preferredAddress'];
       }
       if (saved['endpoint'] is String) endpoint = saved['endpoint'];
+      if (saved['echoCancellation'] is bool) {
+        echoCancellation = saved['echoCancellation'];
+      }
+      if (saved['echoReference'] case final String id when id.isNotEmpty) {
+        echoReference = id;
+      }
       if (saved['port'] is int && validPort(saved['port'])) {
         port = saved['port'];
       }
@@ -110,6 +122,8 @@ class DeskController extends ChangeNotifier {
   void configure({
     String? ip,
     String? device,
+    bool? cancelEcho,
+    String? referenceDevice,
     int? serverPort,
     bool? lightTheme,
   }) {
@@ -122,6 +136,12 @@ class DeskController extends ChangeNotifier {
       _selectAddress();
     }
     if (device != null && !computer.busy) endpoint = device;
+    if (canConfigureEcho) {
+      if (cancelEcho != null) echoCancellation = cancelEcho;
+      if (referenceDevice != null && referenceDevice.isNotEmpty) {
+        echoReference = referenceDevice;
+      }
+    }
     if (serverPort != null && validPort(serverPort) && !computer.busy) {
       port = serverPort;
     }
@@ -130,6 +150,8 @@ class DeskController extends ChangeNotifier {
     final prefs = {
       'preferredAddress': preferredAddress,
       'endpoint': endpoint,
+      'echoCancellation': echoCancellation,
+      'echoReference': echoReference,
       'port': port,
       'light': light,
     };
@@ -172,7 +194,15 @@ class DeskController extends ChangeNotifier {
 
   Future<void> _launch(RouteKind route, Session state) async {
     try {
-      final process = await runtime.start(route, address, port, endpoint);
+      final process = await runtime.start(
+        route,
+        address,
+        port,
+        endpoint,
+        echoReference: route == RouteKind.microphone && echoCancellation
+            ? echoReference
+            : null,
+      );
       state.process = process;
       unawaited(_watch(route, state, process));
     } catch (e) {
@@ -215,6 +245,10 @@ class DeskController extends ChangeNotifier {
       state.error = diagnostic.isNotEmpty ? diagnostic : '引擎已退出（$exit）。';
     }
     state.process = null;
+    if (route == RouteKind.microphone) {
+      echoState = null;
+      echoMessage = '';
+    }
     state.peers.clear();
     if (!closing) state.peak.value = null;
     state.phase = Phase.idle;
@@ -235,13 +269,25 @@ class DeskController extends ChangeNotifier {
         if (!micRoute) state.phase = Phase.listening;
       case 'ready':
         if (micRoute) state.phase = Phase.listening;
+      case 'aec':
+        if (!micRoute || !echoCancellation) return;
+        final reported = EchoState.values
+            .where((s) => s.name == data['state'])
+            .firstOrNull;
+        if (reported == null) return;
+        echoState = reported;
+        echoMessage = data['message'] is String ? data['message'] : '';
       case 'connected':
         final peer = micRoute ? data['peer'] : _pcPeer(data);
         if (peer is String && peer.isNotEmpty) state.peers.add(peer);
       case 'disconnected':
         final peer = micRoute ? data['peer'] : _pcPeer(data);
         state.peers.remove(peer);
-        if (micRoute) state.peak.value = null;
+        if (micRoute && state.peers.isEmpty) {
+          state.peak.value = null;
+          echoState = null;
+          echoMessage = '';
+        }
       case 'level':
         final peak = data['peak'];
         if (micRoute &&

@@ -50,6 +50,7 @@ class FakeRuntime implements DesktopRuntime {
   @override
   void stopDiscovery() => discoveryClosed = true;
   final processes = <RouteKind, FakeChild>{};
+  final launches = <(RouteKind, String, String?)>[];
   Map<String, dynamic> saved = {};
   @override
   Future<bool> foreignMic() async => external;
@@ -76,9 +77,11 @@ class FakeRuntime implements DesktopRuntime {
     RouteKind route,
     String address,
     int port,
-    String endpoint,
-  ) async {
+    String endpoint, {
+    String? echoReference,
+  }) async {
     final child = FakeChild();
+    launches.add((route, endpoint, echoReference));
     processes[route] = child;
     return child;
   }
@@ -87,6 +90,139 @@ class FakeRuntime implements DesktopRuntime {
 Future<void> settle() => Future<void>.delayed(Duration.zero);
 
 void main() {
+  test(
+    'receiver arguments carry the independent AEC reference only when enabled',
+    () {
+      const id = '{render}.speaker with spaces';
+      final on = WindowsRuntime.engineArguments(
+        RouteKind.microphone,
+        FakeRuntime.addr,
+        65530,
+        'computer-source',
+        echoReference: id,
+      );
+      expect(on, containsAllInOrder(['--aec-device', id]));
+      expect(on, isNot(contains('computer-source')));
+      final off = WindowsRuntime.engineArguments(
+        RouteKind.microphone,
+        FakeRuntime.addr,
+        65530,
+        'computer-source',
+      );
+      expect(off, isNot(contains('--aec-device')));
+      final sender = WindowsRuntime.engineArguments(
+        RouteKind.computer,
+        FakeRuntime.addr,
+        65530,
+        'computer-source',
+        echoReference: id,
+      );
+      expect(sender, contains('--endpoint=computer-source'));
+      expect(sender, isNot(contains('--aec-device')));
+    },
+  );
+
+  test(
+    'AEC preferences migrate independently, lock on start, and survive restart',
+    () async {
+      final rt = FakeRuntime()..saved = {'endpoint': 'device1'};
+      final desk = DeskController(rt);
+      await desk.initialize();
+      expect(desk.echoCancellation, isTrue);
+      expect(desk.echoReference, 'default');
+      await desk.start(RouteKind.microphone);
+      expect(rt.launches.last, (RouteKind.microphone, 'device1', 'default'));
+      desk.configure(
+        cancelEcho: false,
+        referenceDevice: 'changed-while-running',
+      );
+      expect(desk.echoCancellation, isTrue);
+      expect(desk.echoReference, 'default');
+      await desk.stop(RouteKind.microphone);
+      await settle();
+      desk.configure(referenceDevice: 'unplugged-device', cancelEcho: false);
+      await desk.start(RouteKind.microphone);
+      expect(rt.launches.last, (RouteKind.microphone, 'device1', null));
+      await desk.shutdown();
+      final reopened = DeskController(rt);
+      await reopened.initialize();
+      expect(reopened.endpoint, 'device1');
+      expect(reopened.echoCancellation, isFalse);
+      expect(reopened.echoReference, 'unplugged-device');
+      reopened.configure(cancelEcho: true);
+      expect(reopened.unavailable(RouteKind.microphone), isNull);
+      await reopened.start(RouteKind.microphone);
+      expect(rt.launches.last, (
+        RouteKind.microphone,
+        'device1',
+        'unplugged-device',
+      ));
+      await reopened.shutdown();
+    },
+  );
+
+  test('AEC status comes only from its receiver, bypass leaves audio streaming, exit clears status', () async {
+    final rt = FakeRuntime();
+    final desk = DeskController(rt);
+    await desk.initialize();
+    await desk.start(RouteKind.microphone);
+    await desk.start(RouteKind.computer);
+    final mic = rt.processes[RouteKind.microphone]!,
+        pc = rt.processes[RouteKind.computer]!;
+    pc.event({'event': 'aec', 'state': 'active'});
+    mic.event({'event': 'ready'});
+    await settle();
+    expect(desk.echoState, isNull);
+    mic.event({'event': 'aec', 'state': 'waiting', 'message': '等待音响播放'});
+    await settle();
+    expect(desk.echoState, EchoState.waiting);
+    mic.event({'event': 'aec', 'state': 'active', 'message': ''});
+    await settle();
+    expect(desk.echoState, EchoState.active);
+    mic.event({'event': 'aec', 'state': 'bypass', 'message': '设备已拔出'});
+    await settle();
+    expect(desk.echoState, EchoState.bypass);
+    expect(desk.echoMessage, '设备已拔出');
+    expect(desk.mic.phase, Phase.listening);
+    expect(desk.mic.error, isEmpty);
+    await desk.stop(RouteKind.microphone);
+    await settle();
+    expect(desk.echoState, isNull);
+    expect(desk.echoMessage, isEmpty);
+    await desk.shutdown();
+  });
+
+  testWidgets(
+    'the receiver page selects a reference device and shows a bypass event',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1100, 960);
+      addTearDown(tester.view.reset);
+      final rt = FakeRuntime();
+      final desk = DeskController(rt);
+      await tester.pumpWidget(LyAudioApp(controller: desk));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+      await tester.tap(find.text('跟随系统默认播放设备'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Local playback').last);
+      await tester.pumpAndSettle();
+      expect(desk.endpoint, 'default');
+      expect(desk.echoReference, 'device1');
+      await tester.tap(find.text('开始接收'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNull);
+      expect(find.text('正在消除回声'), findsNothing);
+      final proc = rt.processes[RouteKind.microphone]!;
+      proc.event({'event': 'ready'});
+      proc.event({'event': 'aec', 'state': 'bypass', 'message': '未能打开参考设备'});
+      await tester.pumpAndSettle();
+      expect(find.text('旁路 · 保留麦克风原声'), findsOneWidget);
+      expect(find.text('未能打开参考设备'), findsOneWidget);
+      await tester.tap(find.text('停止接收'));
+      await tester.pumpAndSettle();
+    },
+  );
   test(
     'automatic network follows the preferred LAN, manual selection persists',
     () async {
@@ -147,12 +283,17 @@ void main() {
     expect(model.mic.peak.value, isNull);
     child.event({'event': 'connected', 'peer': '192.168.1.20:3881'});
     child.event({'event': 'level', 'peak': 0.25});
+    child.event({'event': 'aec', 'state': 'active', 'message': '正在消除回声'});
     await settle();
     expect(model.mic.peak.value, 0.25);
+    expect(model.echoState, EchoState.active);
     child.event({'event': 'disconnected', 'peer': '192.168.1.20:3881'});
     await settle();
     expect(model.mic.peak.value, isNull);
     expect(model.mic.peers, isEmpty);
+    expect(model.echoState, isNull);
+    expect(model.echoMessage, isEmpty);
+    expect(model.mic.phase, Phase.listening);
     child.failStop = true;
     await model.stop(RouteKind.microphone);
     expect(model.mic.phase, isNot(Phase.stopping));
