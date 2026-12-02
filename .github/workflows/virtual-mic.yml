@@ -1,0 +1,68 @@
+name: Windows virtual microphone
+
+on:
+  push:
+    branches: [prototype/windows-virtual-mic]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      USBIP_VERSION: 0.9.8.1
+      USBIP_SHA256: 38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test the microphone bridge
+        working-directory: windows-virtual-mic
+        run: |
+          cargo test --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install WASAPI capture test tools
+        run: |
+          python -m pip install --only-binary=:all: sounddevice==0.5.3 numpy==2.2.6
+      - name: Install the pinned USB/IP client on the disposable runner
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = "USBip-$env:USBIP_VERSION-x64.exe"
+          $file = Join-Path $env:RUNNER_TEMP $installer
+          Invoke-WebRequest -Uri "https://github.com/vadimgrn/usbip-win2/releases/download/v.$env:USBIP_VERSION/$installer" -OutFile $file
+          $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+          if ($digest -ne $env:USBIP_SHA256) { throw "Installer checksum mismatch: $digest" }
+          $setup = Start-Process -FilePath $file -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/COMPONENTS=main,client' -Wait -PassThru -WindowStyle Hidden
+          if ($setup.ExitCode -notin 0,3010) { throw "USB/IP setup exit $($setup.ExitCode)" }
+          foreach ($root in 'HKCU:', 'HKLM:') {
+            foreach ($key in 'microphone', 'microphone\NonPackaged') {
+              $path = "$root\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$key"
+              New-Item -Path $path -Force | Out-Null
+              Set-ItemProperty -LiteralPath $path -Name Value -Value Allow
+            }
+          }
+      - name: Verify synthetic tone and reconnected phone through Windows WASAPI
+        run: ./scripts/test-virtual-mic.ps1
+      - name: Collect device diagnostics
+        if: always()
+        run: |
+          $dir = New-Item -ItemType Directory -Force -Path 'mic-diagnostics'
+          Get-PnpDevice -PresentOnly | Where-Object { $_.Class -in 'AudioEndpoint','MEDIA' -or $_.InstanceId -match 'VID_1209|USBIP' } |
+            Format-List Status,Class,FriendlyName,InstanceId,Problem | Out-File (Join-Path $dir 'pnp.txt')
+          $client = Join-Path $env:ProgramFiles 'USBip\usbip.exe'
+          if (Test-Path -LiteralPath $client) {
+            & $client port 2>&1 | Out-File (Join-Path $dir 'usbip-ports.txt')
+            $global:LASTEXITCODE = 0
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: virtual-mic-diagnostics
+          path: mic-diagnostics/
+          retention-days: 14
