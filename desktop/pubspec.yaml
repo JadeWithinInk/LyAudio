@@ -1,7 +1,7 @@
 name: lyaudio
 description: LyAudio Windows 与 Android 局域网音频应用
 publish_to: none
-version: 0.2.0+3
+version: 0.3.0+4
 
 environment:
   sdk: ^3.13.0

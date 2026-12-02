@@ -156,6 +156,34 @@ class AudioPage extends StatelessWidget {
           LevelCard(state: state),
           const SizedBox(height: 16),
           EchoCard(desk: desk),
+          const SizedBox(height: 16),
+          SteelCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Heading('AI 语音降噪', icon: Icons.graphic_eq),
+                    ),
+                    Semantics(
+                      label: 'AI 语音降噪',
+                      child: Switch(
+                        value: desk.aiDenoise,
+                        onChanged: desk.canConfigureMicrophone
+                            ? (value) => desk.configure(denoise: value)
+                            : null,
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  '使用电脑 CPU 降低手机麦克风的背景噪声。',
+                  style: TextStyle(color: s.muted),
+                ),
+              ],
+            ),
+          ),
         ] else
           SteelCard(
             child: Column(
@@ -293,7 +321,7 @@ class EchoCard extends StatelessWidget {
     final status = switch (desk.echoState) {
       EchoState.active => ('正在消除回声', steel.ok),
       EchoState.waiting => ('等待播放参考信号', steel.cyan),
-      EchoState.bypass => ('旁路 · 保留麦克风原声', steel.warn),
+      EchoState.bypass => ('回声消除已旁路', steel.warn),
       null => null,
     };
     return SteelCard(
@@ -312,7 +340,7 @@ class EchoCard extends StatelessWidget {
                 label: '消除电脑音响回声',
                 child: Switch(
                   value: desk.echoCancellation,
-                  onChanged: desk.canConfigureEcho
+                  onChanged: desk.canConfigureMicrophone
                       ? (v) => desk.configure(cancelEcho: v)
                       : null,
                 ),
@@ -325,7 +353,7 @@ class EchoCard extends StatelessWidget {
               label: '参考音响（实际播放声音的设备）',
               current: devices[desk.echoReference] ?? '原参考音响不可用',
               options: devices,
-              onPicked: desk.canConfigureEcho
+              onPicked: desk.canConfigureMicrophone
                   ? (v) => desk.configure(referenceDevice: v)
                   : null,
             ),

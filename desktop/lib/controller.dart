@@ -27,9 +27,10 @@ class DeskController extends ChangeNotifier {
   HostInfo? host;
   String address = '', endpoint = 'default', notice = '';
   bool echoCancellation = true;
+  bool aiDenoise = false;
   String echoReference = 'default', echoMessage = '';
   EchoState? echoState;
-  bool get canConfigureEcho => !mic.busy && !externalMic;
+  bool get canConfigureMicrophone => !mic.busy && !externalMic;
   String? preferredAddress;
   String discoveryError = '';
   StreamSubscription<void>? _networks;
@@ -53,6 +54,7 @@ class DeskController extends ChangeNotifier {
       if (saved['echoReference'] case final String id when id.isNotEmpty) {
         echoReference = id;
       }
+      aiDenoise = saved['aiDenoise'] == true;
       if (saved['port'] is int && validPort(saved['port'])) {
         port = saved['port'];
       }
@@ -123,6 +125,7 @@ class DeskController extends ChangeNotifier {
     String? ip,
     String? device,
     bool? cancelEcho,
+    bool? denoise,
     String? referenceDevice,
     int? serverPort,
     bool? lightTheme,
@@ -136,8 +139,9 @@ class DeskController extends ChangeNotifier {
       _selectAddress();
     }
     if (device != null && !computer.busy) endpoint = device;
-    if (canConfigureEcho) {
+    if (canConfigureMicrophone) {
       if (cancelEcho != null) echoCancellation = cancelEcho;
+      if (denoise != null) aiDenoise = denoise;
       if (referenceDevice != null && referenceDevice.isNotEmpty) {
         echoReference = referenceDevice;
       }
@@ -151,6 +155,7 @@ class DeskController extends ChangeNotifier {
       'preferredAddress': preferredAddress,
       'endpoint': endpoint,
       'echoCancellation': echoCancellation,
+      'aiDenoise': aiDenoise,
       'echoReference': echoReference,
       'port': port,
       'light': light,
@@ -202,6 +207,7 @@ class DeskController extends ChangeNotifier {
         echoReference: route == RouteKind.microphone && echoCancellation
             ? echoReference
             : null,
+        aiDenoise: route == RouteKind.microphone && aiDenoise,
       );
       state.process = process;
       unawaited(_watch(route, state, process));

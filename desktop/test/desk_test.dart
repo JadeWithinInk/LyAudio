@@ -50,7 +50,7 @@ class FakeRuntime implements DesktopRuntime {
   @override
   void stopDiscovery() => discoveryClosed = true;
   final processes = <RouteKind, FakeChild>{};
-  final launches = <(RouteKind, String, String?)>[];
+  final launches = <(RouteKind, String, String?, bool)>[];
   Map<String, dynamic> saved = {};
   @override
   Future<bool> foreignMic() async => external;
@@ -79,9 +79,10 @@ class FakeRuntime implements DesktopRuntime {
     int port,
     String endpoint, {
     String? echoReference,
+    bool aiDenoise = false,
   }) async {
     final child = FakeChild();
-    launches.add((route, endpoint, echoReference));
+    launches.add((route, endpoint, echoReference, aiDenoise));
     processes[route] = child;
     return child;
   }
@@ -131,7 +132,12 @@ void main() {
       expect(desk.echoCancellation, isTrue);
       expect(desk.echoReference, 'default');
       await desk.start(RouteKind.microphone);
-      expect(rt.launches.last, (RouteKind.microphone, 'device1', 'default'));
+      expect(rt.launches.last, (
+        RouteKind.microphone,
+        'device1',
+        'default',
+        false,
+      ));
       desk.configure(
         cancelEcho: false,
         referenceDevice: 'changed-while-running',
@@ -142,7 +148,7 @@ void main() {
       await settle();
       desk.configure(referenceDevice: 'unplugged-device', cancelEcho: false);
       await desk.start(RouteKind.microphone);
-      expect(rt.launches.last, (RouteKind.microphone, 'device1', null));
+      expect(rt.launches.last, (RouteKind.microphone, 'device1', null, false));
       await desk.shutdown();
       final reopened = DeskController(rt);
       await reopened.initialize();
@@ -156,10 +162,64 @@ void main() {
         RouteKind.microphone,
         'device1',
         'unplugged-device',
+        false,
       ));
       await reopened.shutdown();
     },
   );
+
+  test('AI noise suppression is independent of echo cancellation and only reaches the receiver', () {
+    for (final reference in [null, 'default']) {
+      for (final denoise in [false, true]) {
+        for (final route in RouteKind.values) {
+          final args = WindowsRuntime.engineArguments(
+            route,
+            FakeRuntime.addr,
+            65530,
+            'default',
+            echoReference: reference,
+            aiDenoise: denoise,
+          );
+          expect(
+            args.contains('--ai-denoise'),
+            route == RouteKind.microphone && denoise,
+          );
+          expect(
+            args.contains('--aec-device'),
+            route == RouteKind.microphone && reference != null,
+          );
+        }
+      }
+    }
+  });
+
+  test('denoise preference is opt-in, persistent, and locked while the microphone is occupied', () async {
+    final rt = FakeRuntime()..saved = {'echoCancellation': false};
+    final desk = DeskController(rt);
+    await desk.initialize();
+    expect(desk.aiDenoise, isFalse);
+    rt.external = true;
+    await desk.refresh();
+    desk.configure(denoise: true);
+    expect(desk.aiDenoise, isFalse);
+    rt.external = false;
+    await desk.refresh();
+    desk.configure(denoise: true);
+    await desk.start(RouteKind.microphone);
+    expect(rt.launches.last, (RouteKind.microphone, 'default', null, true));
+    desk.configure(denoise: false);
+    expect(desk.aiDenoise, isTrue);
+    await desk.start(RouteKind.computer);
+    expect(rt.launches.last, (RouteKind.computer, 'default', null, false));
+    await desk.shutdown();
+    final reopened = DeskController(rt);
+    await reopened.initialize();
+    expect(reopened.aiDenoise, isTrue);
+    expect(reopened.echoCancellation, isFalse);
+    reopened.configure(denoise: false);
+    await reopened.shutdown();
+    expect(rt.saved['aiDenoise'], isFalse);
+  });
 
   test('AEC status comes only from its receiver, bypass leaves audio streaming, exit clears status', () async {
     final rt = FakeRuntime();
@@ -202,22 +262,38 @@ void main() {
       final desk = DeskController(rt);
       await tester.pumpWidget(LyAudioApp(controller: desk));
       await tester.pumpAndSettle();
-      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+      Finder toggle(String label) => find.descendant(
+        of: find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.label == label,
+        ),
+        matching: find.byType(Switch),
+      );
+      final echo = toggle('消除电脑音响回声'), denoise = toggle('AI 语音降噪');
+      expect(tester.widget<Switch>(echo).value, isTrue);
+      expect(tester.widget<Switch>(denoise).value, isFalse);
+      await tester.ensureVisible(denoise);
+      await tester.tap(denoise);
+      await tester.pumpAndSettle();
+      expect(desk.aiDenoise, isTrue);
+      expect(desk.echoCancellation, isTrue);
+      await tester.ensureVisible(find.text('跟随系统默认播放设备'));
       await tester.tap(find.text('跟随系统默认播放设备'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Local playback').last);
       await tester.pumpAndSettle();
       expect(desk.endpoint, 'default');
       expect(desk.echoReference, 'device1');
+      await tester.ensureVisible(find.text('开始接收'));
       await tester.tap(find.text('开始接收'));
       await tester.pumpAndSettle();
-      expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNull);
+      expect(tester.widget<Switch>(echo).onChanged, isNull);
+      expect(tester.widget<Switch>(denoise).onChanged, isNull);
       expect(find.text('正在消除回声'), findsNothing);
       final proc = rt.processes[RouteKind.microphone]!;
       proc.event({'event': 'ready'});
       proc.event({'event': 'aec', 'state': 'bypass', 'message': '未能打开参考设备'});
       await tester.pumpAndSettle();
-      expect(find.text('旁路 · 保留麦克风原声'), findsOneWidget);
+      expect(find.text('回声消除已旁路'), findsOneWidget);
       expect(find.text('未能打开参考设备'), findsOneWidget);
       await tester.tap(find.text('停止接收'));
       await tester.pumpAndSettle();

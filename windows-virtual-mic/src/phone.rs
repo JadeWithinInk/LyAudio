@@ -1,4 +1,4 @@
-use crate::{echo::EchoSession, events::Events, source::PcmQueue};
+use crate::{echo::EchoSession, events::Events, processing::MicProcessing, source::PcmQueue};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Mutex;
@@ -55,7 +55,7 @@ fn stream_pcm(
     stream: &mut TcpStream,
     queue: &Mutex<PcmQueue>,
     events: &Events,
-    mut echo: Option<EchoSession>,
+    mut processing: MicProcessing,
     stopping: &mut impl FnMut() -> bool,
 ) -> io::Result<()> {
     let mut bytes = [0; 8192];
@@ -78,10 +78,7 @@ fn stream_pcm(
         if n == 0 {
             return Ok(());
         }
-        let observed = match &mut echo {
-            Some(echo) => echo.push(&bytes[..n], queue, events),
-            None => queue.lock().unwrap().push(&bytes[..n]),
-        };
+        let observed = processing.push(&bytes[..n], queue, events);
         peak = peak.max(observed);
     }
 }
@@ -92,6 +89,7 @@ fn session(
     queue: &Mutex<PcmQueue>,
     events: &Events,
     aec_device: Option<&str>,
+    ai_denoise: bool,
     stopping: &mut impl FnMut() -> bool,
 ) -> io::Result<()> {
     if !handshake(&mut stream, stopping)? {
@@ -99,7 +97,8 @@ fn session(
     }
     events.connected(peer);
     let echo = aec_device.and_then(|device| EchoSession::open(device, events));
-    let result = stream_pcm(&mut stream, queue, events, echo, stopping);
+    let processing = MicProcessing::new(echo, ai_denoise);
+    let result = stream_pcm(&mut stream, queue, events, processing, stopping);
     queue.lock().unwrap().reset();
     let reason = match &result {
         Err(e) if e.kind() == ErrorKind::TimedOut => "timeout",
@@ -116,13 +115,22 @@ pub fn receive(
     queue: &Mutex<PcmQueue>,
     events: &Events,
     aec_device: Option<&str>,
+    ai_denoise: bool,
     mut stopping: impl FnMut() -> bool,
 ) -> io::Result<()> {
     listener.set_nonblocking(true)?;
     while !stopping() {
         match listener.accept() {
             Ok((stream, addr)) => {
-                if let Err(e) = session(stream, addr, queue, events, aec_device, &mut stopping) {
+                if let Err(e) = session(
+                    stream,
+                    addr,
+                    queue,
+                    events,
+                    aec_device,
+                    ai_denoise,
+                    &mut stopping,
+                ) {
                     events.error(&format!("phone {addr}: {e}"), false);
                 }
             }
@@ -155,7 +163,7 @@ mod tests {
                 let Source::Phone(queue) = audio.as_ref() else {
                     unreachable!()
                 };
-                receive(listener, queue, &Events::default(), None, || {
+                receive(listener, queue, &Events::default(), None, false, || {
                     !running.load(Ordering::Relaxed)
                 })
                 .unwrap();

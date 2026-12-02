@@ -148,6 +148,12 @@ struct EchoFilter::Impl {
                 : static_cast<float>(std::abs(dot) / std::sqrt(power * mic_power));
             if (scores[i] > scores[best]) best = i;
         }
+        if (locked) {
+            const int predicted = static_cast<int>(std::lround((near_end - window + path_offset - start) / stride));
+            for (int i = std::max(0, predicted - 1); i <= std::min(positions - 1, predicted + 1); ++i) {
+                if (scores[i] > 0.39f) last_match = near_end;
+            }
+        }
         if (scores[best] < 0.43f) return;
         for (int i = 0; i < positions; ++i) {
             if (std::abs(i - best) > 12 && scores[i] > scores[best] * 0.91f) return;
@@ -198,7 +204,6 @@ struct EchoFilter::Impl {
             look_again = search_interval;
             search();
         }
-        if (locked && near_end - last_match >= rate * 3 / 4) forget();
         if (!locked) return false;
 
         std::array<Pcm, frame> render;
@@ -221,7 +226,11 @@ struct EchoFilter::Impl {
         }
         offset += frame * step;
         quiet = energy(render.data(), frame) < frame * 9.0 ? std::min(quiet + 1, tail / frame) : 0;
-        if (quiet >= tail / frame) return false;
+        if (quiet >= tail / frame) {
+            last_match = near_end;
+            return false;
+        }
+        if (near_end - last_match >= rate * 3 / 4) { forget(); return false; }
         std::array<Pcm, frame> cleaned;
         speex_echo_cancellation(speex.get(), input, render.data(), cleaned.data());
         if (energy(cleaned.data(), frame) > energy(input, frame) * 1.05) return false;

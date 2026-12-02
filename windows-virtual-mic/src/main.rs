@@ -1,6 +1,7 @@
 mod echo;
 mod events;
 mod phone;
+mod processing;
 mod source;
 
 use events::Events;
@@ -18,7 +19,7 @@ use usbip_audio::{usbip_exe, MonotonicClock, Server};
 
 const NAME: &str = "LyAudio Microphone";
 const BUS_ID: &str = "1-1";
-const USAGE: &str = "LyAudioMic tone [--attach] [--stop-file PATH] [--events-json] [--stop-on-stdin-close]\nLyAudioMic phone [--bind IPv4:PORT] [--aec-device default|ENDPOINT_ID] [--attach] [--stop-file PATH] [--events-json] [--stop-on-stdin-close]\nPhone input defaults to 127.0.0.1:65529. USB/IP is local. Press Ctrl+C to stop.";
+const USAGE: &str = "LyAudioMic tone [--attach] [--stop-file PATH] [--events-json] [--stop-on-stdin-close]\nLyAudioMic phone [--bind IPv4:PORT] [--aec-device default|ENDPOINT_ID] [--ai-denoise] [--attach] [--stop-file PATH] [--events-json] [--stop-on-stdin-close]\nPhone input defaults to 127.0.0.1:65529. USB/IP is local. Press Ctrl+C to stop.";
 
 #[derive(PartialEq)]
 enum Mode {
@@ -32,6 +33,7 @@ struct Options {
     attach: bool,
     stop_file: Option<PathBuf>,
     aec_device: Option<String>,
+    ai_denoise: bool,
     stop_on_stdin_close: bool,
 }
 
@@ -48,6 +50,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, St
         attach: false,
         stop_file: None,
         aec_device: None,
+        ai_denoise: false,
         stop_on_stdin_close: false,
     };
     while let Some(arg) = args.next() {
@@ -55,6 +58,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, St
             "--attach" => opts.attach = true,
             "--stop-on-stdin-close" => opts.stop_on_stdin_close = true,
             "--events-json" => {}
+            "--ai-denoise" if opts.mode == Mode::Phone => opts.ai_denoise = true,
             "--aec-device" if opts.mode == Mode::Phone => {
                 let device = args
                     .next()
@@ -214,6 +218,7 @@ fn run(opts: Options, events: &Events, stop: Arc<AtomicBool>) -> Result<(), Stri
             queue,
             events,
             opts.aec_device.as_deref(),
+            opts.ai_denoise,
             stopping,
         )
         .map_err(|e| format!("phone input: {e}"))
@@ -302,7 +307,13 @@ mod tests {
     fn defaults_to_loopback_requires_explicit_lan_ip() {
         let parse = |s: &str| options(s.split_whitespace().map(str::to_string));
         let phone = parse("phone").unwrap().unwrap();
-        assert!(phone.bind.ip().is_loopback() && !phone.attach);
+        assert!(phone.bind.ip().is_loopback() && !phone.attach && !phone.ai_denoise);
+        assert!(parse("tone --ai-denoise").is_err());
+        assert!(parse("phone --ai-denoise").unwrap().unwrap().ai_denoise);
+        let both = parse("phone --aec-device default --ai-denoise")
+            .unwrap()
+            .unwrap();
+        assert!(both.ai_denoise && both.aec_device.as_deref() == Some("default"));
         assert!(parse("tone --bind 192.168.1.2:65529").is_err());
         assert!(parse("phone --bind 0.0.0.0:65529").is_err());
         let lan = parse("phone --bind 192.168.1.2:65529 --attach")
