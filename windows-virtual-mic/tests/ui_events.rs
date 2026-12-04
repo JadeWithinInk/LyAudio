@@ -193,10 +193,12 @@ fn missing_aec_plugin_preserves_phone_audio() {
     backend.expect("connected");
     let event = backend.expect("aec");
     assert_eq!(event["state"], "bypass");
-    assert!(event["message"]
-        .as_str()
-        .unwrap()
-        .contains("lyaudio_aec.dll"));
+    let message = event["message"].as_str().unwrap();
+    if cfg!(windows) {
+        assert!(message.contains("lyaudio_aec.dll"));
+    } else {
+        assert!(message.contains("requires Windows"));
+    }
     phone.write_all(&8192i16.to_le_bytes().repeat(480)).unwrap();
     let until = Instant::now() + Duration::from_secs(3);
     while backend.expect("level")["peak"] != 0.25 {

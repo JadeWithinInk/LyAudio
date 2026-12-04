@@ -56,12 +56,15 @@ fn run(
     events: &Events,
     stop: Arc<AtomicBool>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use lyaudio_virtual_mic::{sender::Server, wasapi::Capture};
+    use lyaudio_virtual_mic::{
+        sender::Server,
+        wasapi::{Capture, CaptureFormat},
+    };
     events::install_stop_handler(&stop, options.stop_on_eof)?;
-    let mut capture = Capture::open(&options.endpoint)?;
+    let mut capture = Capture::open(&options.endpoint, CaptureFormat::DeviceMix)?;
     let server = Server::bind(options.bind, capture.format)?;
     serve(server, events, &stop, |server| {
-        capture.read_packet(|pcm| server.broadcast(pcm))
+        capture.read_packet(|pcm, _| server.broadcast(pcm))
     })
 }
 
