@@ -2,7 +2,8 @@ name: Windows virtual microphone
 
 on:
   push:
-    branches: [prototype/windows-virtual-mic]
+    branches: [main]
+    paths: ['windows-virtual-mic/**', 'scripts/test-virtual-mic.ps1', 'scripts/capture-virtual-mic.py', '.github/workflows/virtual-mic.yml']
   workflow_dispatch:
 
 permissions:
