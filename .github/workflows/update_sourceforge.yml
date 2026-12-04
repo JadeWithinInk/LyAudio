@@ -1,4 +1,4 @@
-name: Update SourceForge
+name: Legacy Audio Share SourceForge defaults
 
 on:
   workflow_dispatch:

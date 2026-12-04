@@ -1,156 +1,135 @@
-name: Make Release
+name: LyAudio Windows and Android
 
 on:
+  pull_request:
+    paths:
+      - desktop/**
+      - windows-virtual-mic/**
+      - server-core/**
+      - protos/**
+      - scripts/build-windows-*.ps1
+      - .github/workflows/release.yml
+  push:
+    tags: ['lyaudio-v*']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.47.8'
+
 jobs:
-  build_app:
-    name: Build Android App
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: |
+          version=$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$/\1/p' desktop/pubspec.yaml)
+          test -n "$version"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "lyaudio-v$version" ]]; then
+            echo "Expected tag lyaudio-v$version for this checkout" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: 10b7a178346f3f0abef60cecd5130e295afd8da4
+      - name: Test native microphone
+        run: cargo test --locked --manifest-path windows-virtual-mic/Cargo.toml
+      - name: Build desktop and native engines
+        run: ./scripts/build-windows-desktop.ps1
+      - name: Package complete Windows bundle
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $bundle = 'desktop/build/windows/x64/runner/Release'
+          $required = @('LyAudio.exe', 'LyAudioMic.exe', 'as-cmd.exe', 'lyaudio_aec.dll', 'flutter_windows.dll', 'data/app.so', 'data/icudtl.dat', 'data/flutter_assets', 'licenses/LyAudio.txt')
+          foreach ($item in $required) {
+            if (!(Test-Path -LiteralPath (Join-Path $bundle $item))) { throw "Missing $item" }
+          }
+          Compress-Archive -Path "$bundle/*" -DestinationPath "LyAudio-$env:VERSION-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lyaudio-windows
+          path: LyAudio-*-windows-x64.zip
+          if-no-files-found: error
+
+  android:
+    needs: version
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: android-app
+        working-directory: desktop
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
         with:
-          java-version: "17"
-          distribution: "temurin"
-          cache: gradle
-
-      - name: Create relese.jks
-        run: mkdir ~/.android && echo "$release_jks" | base64 -d > ~/.android/release.jks
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build apk --release
+      - name: Test Android audio protocol and discovery
+        working-directory: desktop/android
+        run: ./gradlew :app:testReleaseUnitTest
+      - name: Verify and name development-signed APK
         env:
-          release_jks: ${{ secrets.RELEASE_JKS }}
-      - name: Create keystore.properties
-        run: echo -e "storeFile=$(ls ~/.android/release.jks)\nstorePassword=${store_pass}\nkeyAlias=${key_alias}\nkeyPassword=${key_pass}\n" > keystore.properties
-        env:
-          store_pass: ${{ secrets.STORE_PASS }}
-          key_alias: ${{ secrets.KEY_ALIAS }}
-          key_pass: ${{ secrets.KEY_PASS }}
-
-      - run: chmod +x gradlew
-      - run: ./gradlew :app:assembleRelease
-      - run: ./gradlew :app:signingReport
-
-      - name: Checksum
-        run: cd app/build/outputs/apk/release/ && sha256sum *.apk | tee $(ls *.apk).sha256
-
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --verbose "$apk"
+          cp "$apk" "LyAudio-$VERSION-android-dev-signed.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: app
-          path: |
-            android-app/app/build/outputs/apk/release/*.apk
-            android-app/app/build/outputs/apk/release/*.sha256
+          name: lyaudio-android
+          path: desktop/LyAudio-*-android-dev-signed.apk
+          if-no-files-found: error
 
-  build_server_mfc:
-    name: Build server-mfc
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: server-mfc
-    env:
-      VCPKG_DEFAULT_TRIPLET: x64-windows-static-md
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: microsoft/setup-msbuild@v2
-      
-      - uses: lukka/run-vcpkg@v11
-        with:
-          vcpkgGitCommitId: 10b7a178346f3f0abef60cecd5130e295afd8da4
-      
-      - run: vcpkg integrate install
-      
-      - run: vcpkg install asio protobuf spdlog[wchar] wil nlohmann-json
-      
-      - run: msbuild /m /p:Configuration=Release,Platform=x64
-      
-      - name: Checksum
-        run: cd x64/Release/ && sha256sum *.exe | tee $(ls *.exe).sha256
-        shell: bash
-      
-      - uses: actions/upload-artifact@v4
-        with:
-          name: server-mfc
-          path: |
-            server-mfc/x64/Release/*.exe
-            server-mfc/x64/Release/*.sha256
-
-  build_server_core:
-    name: Build server-core
-    strategy:
-      matrix:
-        os: [windows-latest, ubuntu-22.04]
-        include:
-          - os: windows-latest
-            vcpkg_triplet: x64-windows-static-md
-            cmake_preset: windows-Release
-            platform: windows
-          - os: ubuntu-22.04
-            vcpkg_triplet: x64-linux
-            cmake_preset: linux-Release
-            platform: linux
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: server-core
-    env:
-      VCPKG_DEFAULT_TRIPLET: ${{ matrix.vcpkg_triplet }}
-    steps:
-      - uses: actions/checkout@v4
-      
-      - name: Install Linux Deps
-        run: sudo apt install libpipewire-0.3-dev
-        if: ${{ matrix.os == 'ubuntu-22.04' }}
-      
-      - uses: lukka/get-cmake@latest
-      
-      - uses: lukka/run-vcpkg@v11
-        with:
-          vcpkgGitCommitId: 10b7a178346f3f0abef60cecd5130e295afd8da4
-      
-      - run: vcpkg integrate install
-      
-      - uses: lukka/run-cmake@v10
-        with:
-          cmakeListsTxtPath: ${{ github.workspace }}/server-core/CMakeLists.txt
-          configurePreset: ${{ matrix.cmake_preset }}
-          buildPreset: ${{ matrix.cmake_preset }}
-      
-      - name: Pack
-        run: bash pack.sh ${{ matrix.platform }}
-      
-      - uses: actions/upload-artifact@v4
-        with:
-          name: server-core-${{ matrix.platform }}
-          path: |
-            server-core/out/install/*.sha256
-            server-core/out/install/*.tar.gz
-            server-core/out/install/*.zip
-
-  create_release:
-    name: Create Release
-    needs: [build_app, build_server_mfc, build_server_core]
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [windows, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      
-      - run: chmod +x ./scripts/get_version.sh
-      
       - uses: actions/download-artifact@v4
         with:
-          path: release_bin
-      
-      - name: Generate release notes
-        run: 'echo -e "$(cat ./metadata/en-US/changelogs/$(bash ./scripts/get_version.sh -c).txt)" > notes'
-      
-      - name: Create Github Release
-        run: |
-          version=$(bash ./scripts/get_version.sh -n)
-          gh release create "v$version" -d -F notes -t "v$version" release_bin/*/*
+          pattern: lyaudio-*
+          merge-multiple: true
+          path: dist
+      - name: Prepare GitHub release draft
+        working-directory: dist
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum *.zip *.apk > SHA256SUMS.txt
+          tag="$GITHUB_REF_NAME"
+          if draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
+            test "$draft" = true || { echo "Release is already published" >&2; exit 1; }
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber *.zip *.apk SHA256SUMS.txt
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+              --title "LyAudio ${tag#lyaudio-v}" \
+              --notes 'Windows x64 请解压完整目录后运行 LyAudio.exe。Android APK 使用开发签名，供本地安装测试。' \
+              *.zip *.apk SHA256SUMS.txt
+          fi

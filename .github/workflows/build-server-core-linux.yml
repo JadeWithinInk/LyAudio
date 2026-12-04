@@ -1,4 +1,4 @@
-name: Build server-core on Linux
+name: Standalone Linux sender
 
 on:
   workflow_dispatch:
