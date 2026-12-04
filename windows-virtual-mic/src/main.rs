@@ -1,5 +1,6 @@
-mod echo;
+mod devices;
 mod events;
+mod echo;
 mod phone;
 mod processing;
 mod source;
@@ -13,13 +14,13 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use usbip_audio::uac2::{Uac2Config, Uac2Device};
 use usbip_audio::{usbip_exe, MonotonicClock, Server};
 
 const NAME: &str = "LyAudio Microphone";
 const BUS_ID: &str = "1-1";
-const USAGE: &str = "LyAudioMic tone [--attach] [--stop-file PATH] [--events-json] [--stop-on-stdin-close]\nLyAudioMic phone [--bind IPv4:PORT] [--aec-device default|ENDPOINT_ID] [--ai-denoise] [--attach] [--stop-file PATH] [--events-json] [--stop-on-stdin-close]\nPhone input defaults to 127.0.0.1:65529. USB/IP is local. Press Ctrl+C to stop.";
+const USAGE: &str = "LyAudioMic devices\nLyAudioMic start [--bind IPv4:PORT] [--aec-device default|ENDPOINT_ID] [--ai-denoise]\nLyAudioMic tone\nSession options: --events-json, --stop-on-stdin-close, --no-attach (USB/IP diagnostics).";
 
 #[derive(PartialEq)]
 enum Mode {
@@ -31,7 +32,6 @@ struct Options {
     mode: Mode,
     bind: SocketAddrV4,
     attach: bool,
-    stop_file: Option<PathBuf>,
     aec_device: Option<String>,
     ai_denoise: bool,
     stop_on_stdin_close: bool,
@@ -40,22 +40,21 @@ struct Options {
 fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
     let mode = match args.next().as_deref() {
         Some("tone") => Mode::Tone,
-        Some("phone") => Mode::Phone,
+        Some("start") => Mode::Phone,
         Some("--help" | "-h") => return Ok(None),
         _ => return Err(USAGE.into()),
     };
     let mut opts = Options {
         mode,
         bind: SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 65529),
-        attach: false,
-        stop_file: None,
+        attach: true,
         aec_device: None,
         ai_denoise: false,
         stop_on_stdin_close: false,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--attach" => opts.attach = true,
+            "--no-attach" => opts.attach = false,
             "--stop-on-stdin-close" => opts.stop_on_stdin_close = true,
             "--events-json" => {}
             "--ai-denoise" if opts.mode == Mode::Phone => opts.ai_denoise = true,
@@ -65,9 +64,6 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, St
                     .filter(|id| !id.trim().is_empty() && !id.starts_with("--"))
                     .ok_or("--aec-device needs default or a playback endpoint ID")?;
                 opts.aec_device = Some(device);
-            }
-            "--stop-file" => {
-                opts.stop_file = Some(args.next().ok_or("--stop-file needs a path")?.into())
             }
             "--bind" if opts.mode == Mode::Phone => {
                 opts.bind = args
@@ -105,7 +101,6 @@ fn device_config() -> Uac2Config {
 struct Attachment {
     exe: PathBuf,
     port: Option<u32>,
-    machine: bool,
 }
 
 impl Attachment {
@@ -113,9 +108,6 @@ impl Attachment {
         let Some(port) = self.port.take() else {
             return Ok(());
         };
-        if !self.machine {
-            return usbip_exe::detach(&self.exe, port);
-        }
         let result = std::process::Command::new(&self.exe)
             .args(["detach", "--port", &port.to_string()])
             .output()
@@ -142,28 +134,8 @@ impl Drop for Attachment {
 }
 
 fn run(opts: Options, events: &Events, stop: Arc<AtomicBool>) -> Result<(), String> {
-    let signal = stop.clone();
-    ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed)).map_err(|e| e.to_string())?;
-    if opts.stop_on_stdin_close {
-        let parent_closed = stop.clone();
-        std::thread::Builder::new()
-            .name("parent-stdin".into())
-            .spawn(move || {
-                let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
-                parent_closed.store(true, Ordering::Relaxed);
-            })
-            .map_err(|e| format!("watch parent stdin: {e}"))?;
-    }
-    let mut next_check = Instant::now();
-    let mut stopping = || {
-        if Instant::now() >= next_check {
-            next_check = Instant::now() + Duration::from_millis(100);
-            if opts.stop_file.as_ref().is_some_and(|path| path.exists()) {
-                stop.store(true, Ordering::Relaxed);
-            }
-        }
-        stop.load(Ordering::Relaxed)
-    };
+    events::install_stop_handler(&stop, opts.stop_on_stdin_close)?;
+    let stopping = || stop.load(Ordering::Relaxed);
     if stopping() {
         return Ok(());
     }
@@ -172,12 +144,6 @@ fn run(opts: Options, events: &Events, stop: Arc<AtomicBool>) -> Result<(), Stri
         Mode::Phone => {
             let listener = TcpListener::bind(opts.bind)
                 .map_err(|e| format!("phone input {}: {e}", opts.bind))?;
-            let address = listener.local_addr().map_err(|e| e.to_string())?;
-            if events.machine() {
-                events.emit(json!({"event":"listening","address":address}));
-            } else {
-                println!("phone input {address}");
-            }
             (Source::Phone(Default::default()), Some(listener))
         }
     };
@@ -185,9 +151,6 @@ fn run(opts: Options, events: &Events, stop: Arc<AtomicBool>) -> Result<(), Stri
     let device = Uac2Device::new(device_config(), source.clone())?;
     let server = Server::start(0, Arc::new(MonotonicClock::new())).map_err(|e| e.to_string())?;
     server.add(BUS_ID, Arc::new(device));
-    if !events.machine() {
-        println!("USB/IP 127.0.0.1:{} bus {BUS_ID}", server.port());
-    }
     let mut attachment = if opts.attach {
         let exe = usbip_exe::find()
             .ok_or("usbip-win2 client not found; install the client or set USBIP_EXE")?;
@@ -195,22 +158,28 @@ fn run(opts: Options, events: &Events, stop: Arc<AtomicBool>) -> Result<(), Stri
         if port == 0 || port > i32::MAX as u32 {
             return Err(format!("invalid usbip attach port {port}"));
         }
-        let attachment = Attachment {
+        Some(Attachment {
             exe,
             port: Some(port),
-            machine: events.machine(),
-        };
-        if events.machine() {
-            events.emit(json!({"event":"ready","device":NAME,"port":port}));
-        } else {
-            println!("attached {NAME} to port {port}");
-        }
-        Some(attachment)
+        })
     } else {
         None
     };
-    if !events.machine() {
-        println!("ready");
+    let address = listener
+        .as_ref()
+        .map(TcpListener::local_addr)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    if events.machine() {
+        events.emit(json!({
+            "event": "ready", "device": NAME, "address": address, "usbPort": server.port(),
+            "port": attachment.as_ref().and_then(|a| a.port),
+        }));
+    } else {
+        println!("{NAME} ready (USB/IP 127.0.0.1:{})", server.port());
+        if let Some(address) = address {
+            println!("Listening on {address}");
+        }
     }
     let capture = if let (Some(listener), Source::Phone(queue)) = (listener, source.as_ref()) {
         phone::receive(
@@ -236,6 +205,18 @@ fn run(opts: Options, events: &Events, stop: Arc<AtomicBool>) -> Result<(), Stri
 
 fn main() -> std::process::ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args == ["devices"] {
+        return match devices::list() {
+            Ok(devices) => {
+                println!("{devices}");
+                std::process::ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let (events, writer) = Events::create(args.iter().any(|a| a == "--events-json"), stop.clone());
     let result = options(args.into_iter()).and_then(|opts| match opts {
@@ -306,19 +287,18 @@ mod tests {
     #[test]
     fn defaults_to_loopback_requires_explicit_lan_ip() {
         let parse = |s: &str| options(s.split_whitespace().map(str::to_string));
-        let phone = parse("phone").unwrap().unwrap();
-        assert!(phone.bind.ip().is_loopback() && !phone.attach && !phone.ai_denoise);
+        let phone = parse("start").unwrap().unwrap();
+        assert!(phone.bind.ip().is_loopback() && phone.attach && !phone.ai_denoise);
+        assert!(!parse("tone --no-attach").unwrap().unwrap().attach);
         assert!(parse("tone --ai-denoise").is_err());
-        assert!(parse("phone --ai-denoise").unwrap().unwrap().ai_denoise);
-        let both = parse("phone --aec-device default --ai-denoise")
+        assert!(parse("start --ai-denoise").unwrap().unwrap().ai_denoise);
+        let both = parse("start --aec-device default --ai-denoise")
             .unwrap()
             .unwrap();
         assert!(both.ai_denoise && both.aec_device.as_deref() == Some("default"));
         assert!(parse("tone --bind 192.168.1.2:65529").is_err());
-        assert!(parse("phone --bind 0.0.0.0:65529").is_err());
-        let lan = parse("phone --bind 192.168.1.2:65529 --attach")
-            .unwrap()
-            .unwrap();
+        assert!(parse("start --bind 0.0.0.0:65529").is_err());
+        let lan = parse("start --bind 192.168.1.2:65529").unwrap().unwrap();
         assert_eq!(lan.bind.to_string(), "192.168.1.2:65529");
         assert!(lan.attach);
         let config = device_config();

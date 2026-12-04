@@ -96,6 +96,10 @@ class _Child implements AudioProcess {
 }
 
 class WindowsRuntime implements DesktopRuntime {
+  static const engineNames = {
+    RouteKind.microphone: 'LyAudioMic.exe',
+    RouteKind.computer: 'as-cmd.exe',
+  };
   WindowsRuntime({Directory? bin})
     : bin = bin ?? File(Platform.resolvedExecutable).parent;
   final Directory bin;
@@ -129,15 +133,26 @@ class WindowsRuntime implements DesktopRuntime {
 
   @override
   Future<bool> foreignMic() async {
-    final result = await Process.run(systemExe('tasklist.exe'), [
-      '/FI',
-      'IMAGENAME eq LyAudioMic.exe',
-      '/FO',
-      'CSV',
-      '/NH',
+    final name = engineNames[RouteKind.microphone]!;
+    final tasks = await Process.run(systemExe('tasklist.exe'), [
+      '/FI', 'IMAGENAME eq $name', '/FO', 'CSV', '/NH',
     ]);
-    if (result.exitCode != 0) throw StateError('无法检查正在运行的麦克风接收器。');
-    return result.stdout.toString().toLowerCase().contains('"lyaudiomic.exe"');
+    if (tasks.exitCode != 0) throw StateError('无法检查正在运行的麦克风接收器。');
+    if (!tasks.stdout.toString().toLowerCase().contains('"${name.toLowerCase()}"')) {
+      return false;
+    }
+    final result = await Process.run(
+      systemExe(r'WindowsPowerShell\v1.0\powershell.exe'),
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "\$ErrorActionPreference = 'Stop'; "
+            "@(Get-CimInstance Win32_Process -Filter \"Name='$name'\" | "
+            r"""Where-Object { $_.CommandLine -notmatch '^\s*(?:"[^"]+"|\S+)\s+"?devices"?\s*$' }).Count""",
+      ],
+    );
+    return result.exitCode != 0 || result.stdout.toString().trim() != '0';
   }
 
   Future<bool> _clientInstalled() async {
@@ -292,8 +307,8 @@ class WindowsRuntime implements DesktopRuntime {
           if (e.value.gateway) e.key,
       },
     );
-    final mic = await File(binFile('LyAudioMic.exe')).exists();
-    final server = await File(binFile('as-cmd.exe')).exists();
+    final mic = await File(binFile(engineNames[RouteKind.microphone]!)).exists();
+    final server = await File(binFile(engineNames[RouteKind.computer]!)).exists();
     final usb = await _clientInstalled();
     final driver = await Process.run(systemExe('reg.exe'), [
       'query',
@@ -302,11 +317,12 @@ class WindowsRuntime implements DesktopRuntime {
     final others = await foreignMic();
     var endpoints = <Endpoint>[];
     var endpointError = '';
-    if (server) {
+    for (final route in [
+      if (mic) RouteKind.microphone,
+      if (server) RouteKind.computer,
+    ]) {
       try {
-        final process = await Process.start(binFile('as-cmd.exe'), [
-          '--list-endpoint-json',
-        ]);
+        final process = await Process.start(binFile(engineNames[route]!), ['devices']);
         final lines = process.stdout
             .transform(const Utf8Decoder(allowMalformed: true))
             .join();
@@ -331,6 +347,8 @@ class WindowsRuntime implements DesktopRuntime {
             if (e['id'] is String && e['name'] is String)
               Endpoint(e['id'], e['name'], system: e['isDefault'] == true),
         ];
+        endpointError = '';
+        break;
       } catch (e) {
         endpointError = e.toString();
       }
@@ -355,23 +373,18 @@ class WindowsRuntime implements DesktopRuntime {
     String endpoint, {
     String? echoReference,
     bool aiDenoise = false,
-  }) => route == RouteKind.microphone
-      ? [
-          'phone',
-          '--bind',
-          '$address:65529',
-          '--attach',
-          '--events-json',
-          '--stop-on-stdin-close',
-          if (echoReference != null) ...['--aec-device', echoReference],
-          if (aiDenoise) '--ai-denoise',
-        ]
-      : [
-          '--bind=$address:$port',
-          '--endpoint=$endpoint',
-          '--events',
-          '--stop-on-stdin-close',
-        ];
+  }) => [
+    'start',
+    '--bind',
+    '$address:${route == RouteKind.microphone ? 65529 : port}',
+    '--events-json',
+    '--stop-on-stdin-close',
+    if (route == RouteKind.computer) ...['--endpoint', endpoint],
+    if (route == RouteKind.microphone) ...[
+      if (echoReference != null) ...['--aec-device', echoReference],
+      if (aiDenoise) '--ai-denoise',
+    ],
+  ];
 
   @override
   Future<AudioProcess> start(
@@ -388,7 +401,7 @@ class WindowsRuntime implements DesktopRuntime {
     final mic = route == RouteKind.microphone;
     if (mic && await foreignMic()) throw StateError('另一个麦克风接收器正在运行。');
     final process = await Process.start(
-      binFile(mic ? 'LyAudioMic.exe' : 'as-cmd.exe'),
+      binFile(engineNames[route]!),
       engineArguments(
         route,
         address,

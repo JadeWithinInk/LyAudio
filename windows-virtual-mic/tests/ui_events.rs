@@ -51,7 +51,7 @@ impl Drop for Backend {
 fn command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_LyAudioMic"));
     command.args([
-        "phone",
+        "start",
         "--bind",
         "127.0.0.1:0",
         "--events-json",
@@ -62,9 +62,11 @@ fn command() -> Command {
 
 #[test]
 fn events_follow_handshake_amplitude_idle_disconnect_and_parent_exit() {
-    let mut backend = Backend::spawn(&mut command());
-    let listening = backend.expect("listening");
-    let address = listening["address"].as_str().unwrap();
+    let mut backend = Backend::spawn(command().arg("--no-attach"));
+    let ready = backend.expect("ready");
+    assert!(ready["port"].is_null());
+    assert!(ready["usbPort"].as_u64().unwrap() > 0);
+    let address = ready["address"].as_str().unwrap();
     let mut bad = TcpStream::connect(address).unwrap();
     bad.write_all(b"BADINPUT").unwrap();
     assert_eq!(backend.expect("error")["fatal"], false);
@@ -80,7 +82,6 @@ fn events_follow_handshake_amplitude_idle_disconnect_and_parent_exit() {
         phone.read_exact(&mut ack).unwrap();
         assert_eq!(ack, [1]);
         let connected = backend.expect("connected");
-        assert_eq!(connected["ip"], "127.0.0.1");
         assert_eq!(connected["peer"], phone.local_addr().unwrap().to_string());
         let [low, high] = sample.to_le_bytes();
         phone.write_all(&[low]).unwrap();
@@ -115,12 +116,11 @@ fn events_follow_handshake_amplitude_idle_disconnect_and_parent_exit() {
 #[test]
 fn attach_error_does_not_mark_device_ready() {
     let mut cmd = command();
-    cmd.arg("--attach").env(
+    cmd.env(
         "USBIP_EXE",
         std::env::temp_dir().join("lyaudio-missing-usbip-test-executable"),
     );
     let mut backend = Backend::spawn(&mut cmd);
-    backend.expect("listening");
     assert_eq!(backend.expect("error")["fatal"], true);
     backend.expect("stopped");
     assert!(!backend.child.wait().unwrap().success());
@@ -147,11 +147,9 @@ fn attached_backend_reports_ready_and_detaches_only_its_own_port() {
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     let mut cmd = command();
-    cmd.arg("--attach")
-        .env("USBIP_EXE", &exe)
+    cmd.env("USBIP_EXE", &exe)
         .env("LYAUDIO_TEST_COMMANDS", &log);
     let mut backend = Backend::spawn(&mut cmd);
-    backend.expect("listening");
     let ready = backend.expect("ready");
     assert_eq!(ready["port"], 19);
     assert_eq!(ready["device"], "LyAudio Microphone");
@@ -176,7 +174,8 @@ fn missing_aec_plugin_preserves_phone_audio() {
 
     let mut cmd = Command::new(executable);
     cmd.args([
-        "phone",
+        "start",
+        "--no-attach",
         "--bind",
         "127.0.0.1:0",
         "--events-json",
@@ -185,8 +184,8 @@ fn missing_aec_plugin_preserves_phone_audio() {
         "default",
     ]);
     let mut backend = Backend::spawn(&mut cmd);
-    let listening = backend.expect("listening");
-    let mut phone = TcpStream::connect(listening["address"].as_str().unwrap()).unwrap();
+    let ready = backend.expect("ready");
+    let mut phone = TcpStream::connect(ready["address"].as_str().unwrap()).unwrap();
     phone.write_all(b"ASMIC001").unwrap();
     let mut ack = [0];
     phone.read_exact(&mut ack).unwrap();

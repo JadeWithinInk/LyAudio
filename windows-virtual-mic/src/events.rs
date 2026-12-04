@@ -8,6 +8,22 @@ use std::sync::{
 };
 use std::thread::{self, JoinHandle};
 
+pub fn install_stop_handler(stop: &Arc<AtomicBool>, stop_on_eof: bool) -> Result<(), String> {
+    let signal = stop.clone();
+    ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed)).map_err(|e| e.to_string())?;
+    if stop_on_eof {
+        let parent_closed = stop.clone();
+        thread::Builder::new()
+            .name("parent-stdin".into())
+            .spawn(move || {
+                let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+                parent_closed.store(true, Ordering::Relaxed);
+            })
+            .map_err(|e| format!("watch parent stdin: {e}"))?;
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct Events(Option<SyncSender<Value>>);
 
@@ -44,13 +60,13 @@ impl Events {
 
     pub fn connected(&self, peer: SocketAddr) {
         if self.machine() {
-            self.emit(json!({"event":"connected","peer":peer,"ip":peer.ip()}));
+            self.emit(json!({"event":"connected","peer":peer}));
         }
     }
 
     pub fn disconnected(&self, peer: SocketAddr, reason: &str) {
         if self.machine() {
-            self.emit(json!({"event":"disconnected","peer":peer,"ip":peer.ip(),"reason":reason}));
+            self.emit(json!({"event":"disconnected","peer":peer,"reason":reason}));
         }
     }
 

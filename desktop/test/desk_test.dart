@@ -119,7 +119,11 @@ void main() {
         'computer-source',
         echoReference: id,
       );
-      expect(sender, contains('--endpoint=computer-source'));
+      for (final args in [on, sender]) {
+        expect(args.first, 'start');
+        expect(args, containsAllInOrder(['--bind', '--events-json', '--stop-on-stdin-close']));
+      }
+      expect(sender, containsAllInOrder(['--endpoint', 'computer-source']));
       expect(sender, isNot(contains('--aec-device')));
     },
   );
@@ -439,19 +443,18 @@ void main() {
     await d.start(RouteKind.computer);
     final child = rt.processes[RouteKind.computer]!;
     child.event({
-      'event': 'listening',
-      'host': FakeRuntime.addr,
-      'port': 65530,
+      'event': 'ready',
+      'address': '${FakeRuntime.addr}:65530',
     });
     for (final p in [3000, 3001]) {
-      child.event({'event': 'connected', 'address': '192.168.1.20', 'port': p});
+      child.event({'event': 'connected', 'peer': '192.168.1.20:$p'});
     }
     child.event({
       'event': 'disconnected',
-      'address': '192.168.1.20',
-      'port': 3001,
+      'peer': '192.168.1.20:3001',
     });
     await settle();
+    expect(d.computer.phase, Phase.listening);
     expect(d.computer.peers, {'192.168.1.20:3000'});
     child.stderr.add('audio device unavailable');
     child.finish(1);

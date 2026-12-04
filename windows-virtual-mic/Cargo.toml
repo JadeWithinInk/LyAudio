@@ -16,3 +16,14 @@ libloading = "0.8.9"
 nnnoiseless = { version = "=0.5.2", default-features = false }
 serde_json = "1"
 usbip-audio = { git = "https://github.com/network-audio/usbip-audio.git", rev = "58032ab0664ffec1d0c178f40a3a69359c21f597" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61.3", features = [
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
