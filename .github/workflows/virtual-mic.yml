@@ -6,6 +6,10 @@ on:
     paths: ['windows-virtual-mic/**', 'scripts/test-virtual-mic.ps1', 'scripts/capture-virtual-mic.py', '.github/workflows/virtual-mic.yml']
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
 permissions:
   contents: read
 
@@ -18,14 +22,24 @@ jobs:
       USBIP_SHA256: 38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a
       CARGO_TERM_COLOR: never
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cache Cargo downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('windows-virtual-mic/Cargo.lock') }}
       - name: Build and test the microphone bridge
         working-directory: windows-virtual-mic
         run: |
           cargo test --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --locked --release
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - name: Install WASAPI capture test tools
@@ -51,7 +65,7 @@ jobs:
       - name: Verify synthetic tone and reconnected phone through Windows WASAPI
         run: ./scripts/test-virtual-mic.ps1
       - name: Collect device diagnostics
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           $dir = New-Item -ItemType Directory -Force -Path 'mic-diagnostics'
           Get-PnpDevice -PresentOnly | Where-Object { $_.Class -in 'AudioEndpoint','MEDIA' -or $_.InstanceId -match 'VID_1209|USBIP' } |
@@ -61,8 +75,8 @@ jobs:
             & $client port 2>&1 | Out-File (Join-Path $dir 'usbip-ports.txt')
             $global:LASTEXITCODE = 0
           }
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
         with:
           name: virtual-mic-diagnostics
           path: mic-diagnostics/
