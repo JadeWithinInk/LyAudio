@@ -53,11 +53,11 @@ void main() {
       await responder.configure(
         address: '127.0.0.1',
         prefixLength: 8,
-        playbackPort: 4088,
+        playbackPort: 65528,
       );
       expect(responder.boundPort, port);
       final changed = await query(port);
-      expect(ascii.decode(changed!.data), 'LYHERE01:4088');
+      expect(ascii.decode(changed!.data), 'LYHERE01:65528');
     },
   );
 
@@ -73,7 +73,7 @@ void main() {
       );
       final port = responder.boundPort!;
       expect((await query(port))!.address.address, '127.0.0.1');
-      expect(await query(port, payload: 'ASDISC01', timeout: silence), isNull);
+      expect(await query(port, payload: 'LYFIND00', timeout: silence), isNull);
       expect(await query(port, payload: 'LYFIND01x', timeout: silence), isNull);
       expect(await query(port, from: '127.0.0.2', timeout: silence), isNull);
     },

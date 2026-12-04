@@ -5,7 +5,10 @@ on:
     paths:
       - desktop/**
       - windows-virtual-mic/**
-      - server-core/**
+      - windows-aec/**
+      - server-core/src/aec/**
+      - server-core/tests/aec*.py
+      - server-core/tests/echo_filter.cpp
       - protos/**
       - scripts/build-windows-*.ps1
       - .github/workflows/release.yml
@@ -57,7 +60,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           $bundle = 'desktop/build/windows/x64/runner/Release'
-          $required = @('LyAudio.exe', 'LyAudioMic.exe', 'as-cmd.exe', 'lyaudio_aec.dll', 'flutter_windows.dll', 'data/app.so', 'data/icudtl.dat', 'data/flutter_assets', 'licenses/LyAudio.txt')
+          $required = @('LyAudio.exe', 'LyAudioMic.exe', 'LyAudioSender.exe', 'lyaudio_aec.dll', 'flutter_windows.dll', 'data/app.so', 'data/icudtl.dat', 'data/flutter_assets', 'licenses/LyAudio.txt')
           foreach ($item in $required) {
             if (!(Test-Path -LiteralPath (Join-Path $bundle $item))) { throw "Missing $item" }
           }

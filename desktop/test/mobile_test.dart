@@ -264,6 +264,8 @@ void main() {
     await d2.refresh();
     expect(h2.calls.where((m) => m == 'discover').length, before);
     expect(PhoneDesk.validPort(65527), false);
+    expect(PhoneDesk.validPort(65528), true);
+    expect(PhoneDesk.validPort(65529), false);
     d2.dispose();
     await h2.emitter.close();
   });

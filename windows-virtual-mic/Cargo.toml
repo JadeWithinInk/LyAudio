@@ -10,6 +10,10 @@ publish = false
 name = "LyAudioMic"
 path = "src/main.rs"
 
+[[bin]]
+name = "LyAudioSender"
+path = "src/speaker_main.rs"
+
 [dependencies]
 ctrlc = "3.4"
 libloading = "0.8.9"
@@ -22,6 +26,8 @@ windows = { version = "0.61.3", features = [
     "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
     "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Variant",

@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../lan_discovery.dart';
+
 enum PhoneRoute {
   microphone('microphone', '手机麦克风'),
   computer('computer', '电脑声音');
@@ -115,8 +117,7 @@ class PhoneDesk extends ChangeNotifier {
     }
   }
 
-  static bool validPort(int value) =>
-      value > 0 && value <= 65535 && (value < 65527 || value > 65529);
+  static bool validPort(int value) => isPlaybackPort(value);
   static bool validHost(String text) {
     final value = text.trim();
     if (value.isEmpty || value.length > 253) return false;

@@ -10,15 +10,25 @@ $dir = (New-Item -ItemType Directory -Path $Diagnostics -Force).FullName
 $probe = Join-Path $PSScriptRoot 'capture-virtual-mic.py'
 
 foreach ($mode in 'tone', 'phone') {
-    $stopName = "$mode-$([Guid]::NewGuid().ToString('N')).stop"
-    $stop = Join-Path $dir $stopName
-    $arguments = @($mode, '--attach', '--stop-file', $stopName)
+    $launch = [Diagnostics.ProcessStartInfo]::new($bridge)
+    $launch.UseShellExecute = $false
+    $launch.CreateNoWindow = $true
+    $launch.RedirectStandardInput = $true
+    $launch.RedirectStandardOutput = $true
+    $launch.RedirectStandardError = $true
+    $launch.WorkingDirectory = $dir
     if ($mode -eq 'phone') {
-        $arguments += '--bind','127.0.0.1:65529'
+        $launch.ArgumentList.Add('start')
+        $launch.ArgumentList.Add('--bind')
+        $launch.ArgumentList.Add('127.0.0.1:65529')
+    } else {
+        $launch.ArgumentList.Add('tone')
     }
-    $stdout = Join-Path $dir "$mode.stdout.txt"
-    $stderr = Join-Path $dir "$mode.stderr.txt"
-    $process = Start-Process -FilePath $bridge -ArgumentList $arguments -WorkingDirectory $dir -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden -PassThru
+    $launch.ArgumentList.Add('--events-json')
+    $launch.ArgumentList.Add('--stop-on-stdin-close')
+    $process = [Diagnostics.Process]::Start($launch)
+    $stdout = $process.StandardOutput.ReadToEndAsync()
+    $stderr = $process.StandardError.ReadToEndAsync()
     try {
         & python -u $probe $mode --pid $process.Id --report (Join-Path $dir "$mode-capture.json")
         if ($LASTEXITCODE -ne 0) { throw "WASAPI verification failed for $mode (exit $LASTEXITCODE)" }
@@ -41,14 +51,22 @@ foreach ($mode in 'tone', 'phone') {
         } catch {
             Write-Warning "PnP diagnostics unavailable: $_"
         }
-        [IO.File]::WriteAllText($stop, '')
-        if (-not $process.WaitForExit(30000)) {
-            $process.Kill()
-            $process.WaitForExit()
-            throw "$mode bridge failed to exit after stop"
+        try {
+            $process.StandardInput.Close()
+            $finished = $process.WaitForExit(30000)
+            if (!$finished) {
+                $process.Kill()
+                $process.WaitForExit()
+            }
+            foreach ($stream in 'stdout', 'stderr') {
+                $content = if ($stream -eq 'stdout') { $stdout.GetAwaiter().GetResult() } else { $stderr.GetAwaiter().GetResult() }
+                [IO.File]::WriteAllText((Join-Path $dir "$mode.$stream.txt"), $content)
+                Write-Host $content
+            }
+            if (!$finished) { throw "$mode bridge failed to exit after stop" }
+            if ($process.ExitCode -ne 0) { throw "$mode bridge exited with $($process.ExitCode)" }
+        } finally {
+            $process.Dispose()
         }
-        Get-Content -LiteralPath $stdout,$stderr | Write-Host
-        if ($process.ExitCode -ne 0) { throw "$mode bridge exited with $($process.ExitCode)" }
-        $process.Dispose()
     }
 }

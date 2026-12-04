@@ -81,7 +81,7 @@ class _TargetDialogState extends State<_TargetDialog> {
                         validator: (v) =>
                             PhoneDesk.validPort(int.tryParse(v ?? '') ?? 0)
                             ? null
-                            : '请输入有效播放端口（65527–65529 已保留）。',
+                            : '请输入有效播放端口（65527、65529 已保留）。',
                       ),
                     ],
                   ),

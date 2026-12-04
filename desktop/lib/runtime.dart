@@ -96,7 +96,7 @@ class _Child implements AudioProcess {
 class WindowsRuntime implements DesktopRuntime {
   static const engineNames = {
     RouteKind.microphone: 'LyAudioMic.exe',
-    RouteKind.computer: 'as-cmd.exe',
+    RouteKind.computer: 'LyAudioSender.exe',
   };
   WindowsRuntime({Directory? bin})
     : bin = bin ?? File(Platform.resolvedExecutable).parent;

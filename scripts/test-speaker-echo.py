@@ -40,7 +40,7 @@ def signals():
 
 
 def one_run(bundle, endpoint, device, render, microphone, enabled):
-    args = [str(bundle / "LyAudioMic.exe"), "phone", "--bind", "127.0.0.1:0",
+    args = [str(bundle / "LyAudioMic.exe"), "start", "--no-attach", "--bind", "127.0.0.1:0",
             "--events-json", "--stop-on-stdin-close"]
     if enabled:
         args += ["--aec-device", endpoint]
@@ -51,7 +51,7 @@ def one_run(bundle, endpoint, device, render, microphone, enabled):
             for line in proc.stdout:
                 event = json.loads(line)
                 events.append((time.monotonic(), event))
-                if event["event"] == "listening":
+                if event["event"] == "ready":
                     ready.put(int(event["address"].rsplit(":", 1)[1]))
 
         reader = threading.Thread(target=read, daemon=True)
@@ -184,7 +184,7 @@ def main():
     parser.add_argument("--sample-dir", type=Path, help="Save the synthetic speech comparison WAV files")
     args = parser.parse_args()
     bundle = args.bundle.resolve()
-    devices = json.loads(subprocess.check_output([str(bundle / "as-cmd.exe"), "--list-endpoint-json"]))
+    devices = json.loads(subprocess.check_output([str(bundle / "LyAudioMic.exe"), "devices"]))
     endpoints = [e for e in devices if args.speaker.casefold() in e["name"].casefold()]
     if len(endpoints) != 1:
         parser.error("Choose a unique Windows playback endpoint")

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'lan_discovery.dart';
 import 'runtime.dart';
 
 enum Phase { idle, starting, listening, stopping }
@@ -114,12 +115,7 @@ class DeskController extends ChangeNotifier {
     }
   }
 
-  static bool validPort(int value) =>
-      value > 0 &&
-      value <= 65535 &&
-      value != 65529 &&
-      value != 65528 &&
-      value != 65527;
+  static bool validPort(int value) => isPlaybackPort(value);
 
   void configure({
     String? ip,
