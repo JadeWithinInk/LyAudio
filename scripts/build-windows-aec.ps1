@@ -41,7 +41,5 @@ if ($LASTEXITCODE) { throw "AEC build failed ($LASTEXITCODE)." }
 Copy-Item -LiteralPath (Join-Path $build 'Release/lyaudio_aec.dll') -Destination (Join-Path $output 'lyaudio_aec.dll') -Force
 $aecLicenses = Join-Path $output 'licenses/lyaudio_aec'
 [IO.Directory]::CreateDirectory($aecLicenses) | Out-Null
-foreach ($package in 'speexdsp','wil') {
-    Copy-Item -LiteralPath (Join-Path $dependencies "x64-windows-static-md/share/$package/copyright") -Destination (Join-Path $aecLicenses "$package.txt") -Force
-}
+Copy-Item -LiteralPath (Join-Path $dependencies 'x64-windows-static-md/share/speexdsp/copyright') -Destination (Join-Path $aecLicenses 'speexdsp.txt') -Force
 Write-Output (Join-Path $output 'lyaudio_aec.dll')

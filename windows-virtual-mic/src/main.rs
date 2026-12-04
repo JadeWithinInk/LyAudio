@@ -1,5 +1,6 @@
 use lyaudio_virtual_mic::{devices, events};
 mod echo;
+mod native_filter;
 mod phone;
 mod processing;
 mod source;
