@@ -209,13 +209,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("--language", choices=("en", "zh"), help="Select the installed SAPI voice language")
+    parser.add_argument("--strong", action="store_true", help="Test the pure model output instead of the standard mix")
     args = parser.parse_args()
     voice, speech = synthesize(language=args.language)
     pcm, clean, speech_at, mix_at = fixture(speech)
     bypass, off_cpu = capture(args.exe, [], pcm)
     if not np.array_equal(pcm, bypass):
         raise RuntimeError(f"Bypass failed sample-exact validation ({np.count_nonzero(pcm != bypass)} samples differ)")
-    enabled, on_cpu = capture(args.exe, ["--ai-denoise"], pcm)
+    enabled, on_cpu = capture(args.exe, ["--strong-denoise" if args.strong else "--ai-denoise"], pcm)
     on = enabled.astype(float)
     noise = slice(RATE, 3 * RATE)
     attenuation = db(rms(bypass[noise].astype(float)) / max(rms(on[noise]), 1e-8))
@@ -224,7 +225,8 @@ def main():
     baseline = measures(clean, bypass[mix_at:mix_at+len(clean)].astype(float))
     preserved = measures(clean, clean_out)
     mixed = measures(clean, mixed_out)
-    report = dict(voice=voice, sample_rate=RATE, fixture_sha256=hashlib.sha256(pcm.tobytes()).hexdigest(),
+    report = dict(voice=voice, strength="strong" if args.strong else "standard",
+                  sample_rate=RATE, fixture_sha256=hashlib.sha256(pcm.tobytes()).hexdigest(),
                   bypass_bit_exact=True, noise_only_reduction_db=attenuation,
                   clean_speech=preserved, clean_delay_ms=1000*clean_lag/RATE, mixed_off=baseline, mixed_on=mixed,
                   mixed_delay_ms=1000*mixed_lag/RATE, cpu_ms_per_10ms_off=off_cpu, cpu_ms_per_10ms_on=on_cpu)

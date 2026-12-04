@@ -8,6 +8,14 @@ enum RouteKind { microphone, computer }
 
 enum AecBackend { sonora, speex }
 
+enum DenoiseStrength {
+  standard('--ai-denoise'),
+  strong('--strong-denoise');
+
+  const DenoiseStrength(this.flag);
+  final String flag;
+}
+
 class Adapter {
   const Adapter(this.address, this.name, {this.prefixLength});
   final int? prefixLength;
@@ -63,7 +71,7 @@ abstract interface class DesktopRuntime {
     String endpoint, {
     String? echoReference,
     AecBackend aecBackend = AecBackend.sonora,
-    bool aiDenoise = false,
+    DenoiseStrength? denoise,
   });
   Future<Map<String, dynamic>> load();
   Future<void> save(Map<String, dynamic> preferences);
@@ -386,7 +394,7 @@ class WindowsRuntime implements DesktopRuntime {
     String endpoint, {
     String? echoReference,
     AecBackend aecBackend = AecBackend.sonora,
-    bool aiDenoise = false,
+    DenoiseStrength? denoise,
   }) => [
     'start',
     '--bind',
@@ -401,7 +409,7 @@ class WindowsRuntime implements DesktopRuntime {
         '--aec-device',
         echoReference,
       ],
-      if (aiDenoise) '--ai-denoise',
+      if (denoise != null) denoise.flag,
     ],
   ];
 
@@ -413,7 +421,7 @@ class WindowsRuntime implements DesktopRuntime {
     String endpoint, {
     String? echoReference,
     AecBackend aecBackend = AecBackend.sonora,
-    bool aiDenoise = false,
+    DenoiseStrength? denoise,
   }) async {
     if (InternetAddress.tryParse(address)?.type != InternetAddressType.IPv4) {
       throw const FormatException('请选择有效的 IPv4 地址。');
@@ -429,7 +437,7 @@ class WindowsRuntime implements DesktopRuntime {
         endpoint,
         echoReference: echoReference,
         aecBackend: aecBackend,
-        aiDenoise: aiDenoise,
+        denoise: denoise,
       ),
       workingDirectory: bin.path,
     );

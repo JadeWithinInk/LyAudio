@@ -1,5 +1,5 @@
 use crate::{echo::EchoSession, events::Events, processing::MicProcessing, source::PcmQueue};
-use lyaudio_virtual_mic::aec::AecBackend;
+use lyaudio_virtual_mic::{aec::AecBackend, denoiser::DenoiseStrength};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Mutex;
@@ -90,7 +90,7 @@ fn session(
     queue: &Mutex<PcmQueue>,
     events: &Events,
     aec: Option<(&str, AecBackend)>,
-    ai_denoise: bool,
+    denoise: Option<DenoiseStrength>,
     stopping: &mut impl FnMut() -> bool,
 ) -> io::Result<()> {
     if !handshake(&mut stream, stopping)? {
@@ -98,7 +98,7 @@ fn session(
     }
     events.connected(peer);
     let echo = aec.and_then(|(device, backend)| EchoSession::open(device, backend, events));
-    let processing = MicProcessing::new(echo, ai_denoise);
+    let processing = MicProcessing::new(echo, denoise);
     let result = stream_pcm(&mut stream, queue, events, processing, stopping);
     queue.lock().unwrap().reset();
     let reason = match &result {
@@ -116,15 +116,14 @@ pub fn receive(
     queue: &Mutex<PcmQueue>,
     events: &Events,
     aec: Option<(&str, AecBackend)>,
-    ai_denoise: bool,
+    denoise: Option<DenoiseStrength>,
     mut stopping: impl FnMut() -> bool,
 ) -> io::Result<()> {
     listener.set_nonblocking(true)?;
     while !stopping() {
         match listener.accept() {
             Ok((stream, addr)) => {
-                if let Err(e) = session(stream, addr, queue, events, aec, ai_denoise, &mut stopping)
-                {
+                if let Err(e) = session(stream, addr, queue, events, aec, denoise, &mut stopping) {
                     events.error(&format!("phone {addr}: {e}"), false);
                 }
             }
@@ -157,7 +156,7 @@ mod tests {
                 let Source::Phone(queue) = audio.as_ref() else {
                     unreachable!()
                 };
-                receive(listener, queue, &Events::default(), None, false, || {
+                receive(listener, queue, &Events::default(), None, None, || {
                     !running.load(Ordering::Relaxed)
                 })
                 .unwrap();

@@ -59,7 +59,7 @@ Windows x64 的 Release 测试用独立生成的两个声音代表音响和用�
 
 此前在 C++ 参考采集实现上，通过 Windows 的 Steam Streaming Speakers 虚拟播放端点连续播放两段信号，用 WASAPI 采集真实回环。模拟手机回传延迟 200 ms，两轮均包含 200 ms 和 280 ms 的停顿，停顿期间到达的延迟句尾在两轮中分别衰减 40.5 dB 和 40.8 dB。停止播放后近端逐样本直通，再次播放时处理自动恢复。
 
-电脑端以 48 kHz 单声道、每帧 10 ms 运行 nnnoiseless 0.5.2 内置模型，权重源自 Xiph RNNoise v0.1。处理后混入 20% 与模型输出对齐的原信号，以保留较轻的语音。网络不依赖 GPU 或在线服务。[模型原始权重](https://github.com/xiph/rnnoise/blob/v0.1/src/rnn_data.c)
+电脑端以 48 kHz 单声道、每帧 10 ms 运行 nnnoiseless 0.5.2 内置模型，权重源自 Xiph RNNoise v0.1。「标准」模式混入 20% 与模型输出对齐的原信号，以保留较轻的语音。「强」模式直接使用同一模型的输出，两种强度都增加约 10 ms 延迟。旧配置里已开启降噪的用户继续使用标准模式。命令行用 `--ai-denoise` 启用标准模式，或用 `--strong-denoise` 启用强模式。[模型原始权重](https://github.com/xiph/rnnoise/blob/v0.1/src/rnn_data.c)
 
 | 虚拟麦克风 USB/IP 输出实测 | 英语 Zira | 中文 Huihui |
 | --- | --- | --- |
@@ -69,6 +69,8 @@ Windows x64 的 Release 测试用独立生成的两个声音代表音响和用�
 | AI 增加的样点延迟 | 10 ms | 10 ms |
 
 测试使用 Windows 离线合成语音与固定种子的噪声。手机协议发送相同 PCM，再从虚拟麦克风 USB/IP 端点读回波形。关闭两项处理时，输出与原始输入逐样本一致。
+
+两种降噪强度还用真人讲话、键盘和鼠标录音及模拟游戏混音做了成品回放。在 33 个手机协议会话中，关闭、标准和强档各自的 8,784,000 个 USB/IP 回读样点均与对应参考一致。键盘独响时，标准和强档分别衰减 11.9 和 19.5 dB；鼠标独响为 12.0 和 18.7 dB。对同一句话加入键盘声后，两次输出之间的差异分别减少 3.1 和 2.9 dB。两档测得的降噪延迟同为 10 ms。这些结果来自录音回放，未包含实体手机、扬声器和房间的传播效果。
 
 双讲回环测试让同一个合成音色朗读两段不同的文字，分别作为音响和手机前的人声，同时加入背景风噪。以九秒近端语音为基准，原始输入的尺度不变信号失真比（SI-SDR）为 −5.64 dB，只开回声消除为 1.79 dB，再开启 AI 降噪为 2.13 dB，近端相关系数从 0.433 升到 0.801。修复前，滤波器会在停顿中丢掉已经匹配的延迟。回归用例中停顿两秒后，下一句开头 190 ms 的双讲误差改善由 0.03 dB 升至 17.88 dB。
 
@@ -93,6 +95,7 @@ AI 测试使用 NumPy、SciPy 和 Windows 离线语音。可分别运行独立�
 
 ```powershell
 python scripts/test_ai_denoise.py desktop/build/windows/x64/runner/Release/LyAudioMic.exe --language zh
+python scripts/test_ai_denoise.py desktop/build/windows/x64/runner/Release/LyAudioMic.exe --language zh --strong
 python scripts/test-speaker-echo.py desktop/build/windows/x64/runner/Release --speaker "Steam Streaming Speakers" --backend speex --speech-with-ai --sample-dir desktop/build/ai-speech-comparison
 ```
 
