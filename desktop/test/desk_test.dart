@@ -52,6 +52,7 @@ class FakeRuntime implements DesktopRuntime {
   void stopDiscovery() => discoveryClosed = true;
   final processes = <RouteKind, FakeChild>{};
   final launches = <(RouteKind, String, String?, bool)>[];
+  final backends = <AecBackend>[];
   Map<String, dynamic> saved = {};
   @override
   Future<bool> foreignMic() async => external;
@@ -80,10 +81,12 @@ class FakeRuntime implements DesktopRuntime {
     int port,
     String endpoint, {
     String? echoReference,
+    AecBackend aecBackend = AecBackend.sonora,
     bool aiDenoise = false,
   }) async {
     final child = FakeChild();
     launches.add((route, endpoint, echoReference, aiDenoise));
+    backends.add(aecBackend);
     processes[route] = child;
     return child;
   }
@@ -104,6 +107,19 @@ void main() {
         echoReference: id,
       );
       expect(on, containsAllInOrder(['--aec-device', id]));
+      expect(on, containsAllInOrder(['--aec-backend', 'sonora']));
+      final speex = WindowsRuntime.engineArguments(
+        RouteKind.microphone,
+        FakeRuntime.addr,
+        65530,
+        'computer-source',
+        echoReference: id,
+        aecBackend: AecBackend.speex,
+      );
+      expect(
+        speex,
+        containsAllInOrder(['--aec-backend', 'speex', '--aec-device', id]),
+      );
       expect(on, isNot(contains('computer-source')));
       final off = WindowsRuntime.engineArguments(
         RouteKind.microphone,
@@ -112,6 +128,7 @@ void main() {
         'computer-source',
       );
       expect(off, isNot(contains('--aec-device')));
+      expect(off, isNot(contains('--aec-backend')));
       final sender = WindowsRuntime.engineArguments(
         RouteKind.computer,
         FakeRuntime.addr,
@@ -125,6 +142,7 @@ void main() {
       }
       expect(sender, containsAllInOrder(['--endpoint', 'computer-source']));
       expect(sender, isNot(contains('--aec-device')));
+      expect(sender, isNot(contains('--aec-backend')));
     },
   );
 
@@ -136,6 +154,7 @@ void main() {
       await desk.initialize();
       expect(desk.echoCancellation, isTrue);
       expect(desk.echoReference, 'default');
+      expect(desk.aecBackend, AecBackend.sonora);
       await desk.start(RouteKind.microphone);
       expect(rt.launches.last, (
         RouteKind.microphone,
@@ -146,12 +165,18 @@ void main() {
       desk.configure(
         cancelEcho: false,
         referenceDevice: 'changed-while-running',
+        backend: AecBackend.speex,
       );
       expect(desk.echoCancellation, isTrue);
       expect(desk.echoReference, 'default');
+      expect(desk.aecBackend, AecBackend.sonora);
       await desk.stop(RouteKind.microphone);
       await settle();
-      desk.configure(referenceDevice: 'unplugged-device', cancelEcho: false);
+      desk.configure(
+        referenceDevice: 'unplugged-device',
+        cancelEcho: false,
+        backend: AecBackend.speex,
+      );
       await desk.start(RouteKind.microphone);
       expect(rt.launches.last, (RouteKind.microphone, 'device1', null, false));
       await desk.shutdown();
@@ -160,9 +185,11 @@ void main() {
       expect(reopened.endpoint, 'device1');
       expect(reopened.echoCancellation, isFalse);
       expect(reopened.echoReference, 'unplugged-device');
+      expect(reopened.aecBackend, AecBackend.speex);
       reopened.configure(cancelEcho: true);
       expect(reopened.unavailable(RouteKind.microphone), isNull);
       await reopened.start(RouteKind.microphone);
+      expect(rt.backends.last, AecBackend.speex);
       expect(rt.launches.last, (
         RouteKind.microphone,
         'device1',
@@ -311,11 +338,28 @@ void main() {
       await tester.pumpAndSettle();
       expect(desk.endpoint, 'default');
       expect(desk.echoReference, 'device1');
+      await tester.ensureVisible(find.text('Sonora（双参考）'));
+      await tester.tap(find.text('Sonora（双参考）'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<AecBackend>, 'Speex（单参考）'),
+      );
+      await tester.pumpAndSettle();
+      expect(desk.aecBackend, AecBackend.speex);
       await tester.ensureVisible(find.text('开始接收'));
       await tester.tap(find.text('开始接收'));
       await tester.pumpAndSettle();
       expect(tester.widget<Switch>(echo).onChanged, isNull);
       expect(tester.widget<Switch>(denoise).onChanged, isNull);
+      expect(
+        tester
+            .widget<PopupMenuButton<AecBackend>>(
+              find.byType(PopupMenuButton<AecBackend>),
+            )
+            .enabled,
+        isFalse,
+      );
+      expect(rt.backends.last, AecBackend.speex);
       expect(find.text('正在消除回声'), findsNothing);
       final proc = rt.processes[RouteKind.microphone]!;
       proc.event({'event': 'ready'});

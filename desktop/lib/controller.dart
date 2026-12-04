@@ -28,6 +28,7 @@ class DeskController extends ChangeNotifier {
   HostInfo? host;
   String address = '', endpoint = 'default', notice = '';
   bool echoCancellation = true;
+  AecBackend aecBackend = AecBackend.sonora;
   bool aiDenoise = false;
   String echoReference = 'default', echoMessage = '';
   EchoState? echoState;
@@ -55,6 +56,11 @@ class DeskController extends ChangeNotifier {
       if (saved['echoReference'] case final String id when id.isNotEmpty) {
         echoReference = id;
       }
+      aecBackend =
+          AecBackend.values
+              .where((backend) => backend.name == saved['aecBackend'])
+              .firstOrNull ??
+          AecBackend.sonora;
       aiDenoise = saved['aiDenoise'] == true;
       if (saved['port'] is int && validPort(saved['port'])) {
         port = saved['port'];
@@ -121,6 +127,7 @@ class DeskController extends ChangeNotifier {
     String? ip,
     String? device,
     bool? cancelEcho,
+    AecBackend? backend,
     bool? denoise,
     String? referenceDevice,
     int? serverPort,
@@ -137,6 +144,7 @@ class DeskController extends ChangeNotifier {
     if (device != null && !computer.busy) endpoint = device;
     if (canConfigureMicrophone) {
       if (cancelEcho != null) echoCancellation = cancelEcho;
+      if (backend != null) aecBackend = backend;
       if (denoise != null) aiDenoise = denoise;
       if (referenceDevice != null && referenceDevice.isNotEmpty) {
         echoReference = referenceDevice;
@@ -151,6 +159,7 @@ class DeskController extends ChangeNotifier {
       'preferredAddress': preferredAddress,
       'endpoint': endpoint,
       'echoCancellation': echoCancellation,
+      'aecBackend': aecBackend.name,
       'aiDenoise': aiDenoise,
       'echoReference': echoReference,
       'port': port,
@@ -203,6 +212,7 @@ class DeskController extends ChangeNotifier {
         echoReference: route == RouteKind.microphone && echoCancellation
             ? echoReference
             : null,
+        aecBackend: aecBackend,
         aiDenoise: route == RouteKind.microphone && aiDenoise,
       );
       state.process = process;

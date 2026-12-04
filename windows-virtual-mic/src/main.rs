@@ -1,10 +1,8 @@
-use lyaudio_virtual_mic::{devices, events};
+use lyaudio_virtual_mic::{aec::AecBackend, devices, events};
 mod echo;
-mod echo_filter;
 mod phone;
 mod processing;
 mod source;
-mod speex;
 
 use events::Events;
 use serde_json::json;
@@ -21,7 +19,7 @@ use usbip_audio::{usbip_exe, MonotonicClock, Server};
 
 const NAME: &str = "LyAudio Microphone";
 const BUS_ID: &str = "1-1";
-const USAGE: &str = "LyAudioMic devices\nLyAudioMic start [--bind IPv4:PORT] [--aec-device default|ENDPOINT_ID] [--ai-denoise]\nLyAudioMic tone\nSession options: --events-json, --stop-on-stdin-close, --no-attach (USB/IP diagnostics).";
+const USAGE: &str = "LyAudioMic devices\nLyAudioMic start [--bind IPv4:PORT] [--aec-device default|ENDPOINT_ID] [--aec-backend sonora|speex] [--ai-denoise]\nAEC: either AEC option enables cancellation; defaults to Sonora and the default playback endpoint.\nLyAudioMic tone\nSession options: --events-json, --stop-on-stdin-close, --no-attach (USB/IP diagnostics).";
 
 #[derive(PartialEq)]
 enum Mode {
@@ -34,6 +32,7 @@ struct Options {
     bind: SocketAddrV4,
     attach: bool,
     aec_device: Option<String>,
+    aec_backend: AecBackend,
     ai_denoise: bool,
     stop_on_stdin_close: bool,
 }
@@ -50,6 +49,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, St
         bind: SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 65529),
         attach: true,
         aec_device: None,
+        aec_backend: AecBackend::default(),
         ai_denoise: false,
         stop_on_stdin_close: false,
     };
@@ -65,6 +65,13 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, St
                     .filter(|id| !id.trim().is_empty() && !id.starts_with("--"))
                     .ok_or("--aec-device needs default or a playback endpoint ID")?;
                 opts.aec_device = Some(device);
+            }
+            "--aec-backend" if opts.mode == Mode::Phone => {
+                opts.aec_backend = args
+                    .next()
+                    .ok_or("--aec-backend needs sonora or speex")?
+                    .parse()?;
+                opts.aec_device.get_or_insert_with(|| "default".to_owned());
             }
             "--bind" if opts.mode == Mode::Phone => {
                 opts.bind = args
@@ -171,10 +178,12 @@ fn run(opts: Options, events: &Events, stop: Arc<AtomicBool>) -> Result<(), Stri
         .map(TcpListener::local_addr)
         .transpose()
         .map_err(|e| e.to_string())?;
+    let aec = opts.aec_device.as_deref().map(|id| (id, opts.aec_backend));
     if events.machine() {
         events.emit(json!({
             "event": "ready", "device": NAME, "address": address, "usbPort": server.port(),
             "port": attachment.as_ref().and_then(|a| a.port),
+            "aecBackend": aec.map(|(_, backend)| backend.as_str()),
         }));
     } else {
         println!("{NAME} ready (USB/IP 127.0.0.1:{})", server.port());
@@ -183,15 +192,8 @@ fn run(opts: Options, events: &Events, stop: Arc<AtomicBool>) -> Result<(), Stri
         }
     }
     let capture = if let (Some(listener), Source::Phone(queue)) = (listener, source.as_ref()) {
-        phone::receive(
-            listener,
-            queue,
-            events,
-            opts.aec_device.as_deref(),
-            opts.ai_denoise,
-            stopping,
-        )
-        .map_err(|e| format!("phone input: {e}"))
+        phone::receive(listener, queue, events, aec, opts.ai_denoise, stopping)
+            .map_err(|e| format!("phone input: {e}"))
     } else {
         while !stopping() {
             std::thread::sleep(Duration::from_millis(100));
@@ -283,6 +285,38 @@ mod tests {
         pcm.clear();
         assert_eq!(device.iso_in(0x82, timing, &[24], &mut pcm), vec![24]);
         assert_eq!(pcm, vec![0; 24]);
+    }
+
+    #[test]
+    fn selects_the_aec_backend_and_endpoint_independently() {
+        let parse = |s: &str| options(s.split_whitespace().map(str::to_string));
+        assert!(parse("start").unwrap().unwrap().aec_device.is_none());
+        for (args, endpoint, backend) in [
+            ("start --aec-device speaker", "speaker", AecBackend::Sonora),
+            ("start --aec-backend sonora", "default", AecBackend::Sonora),
+            ("start --aec-backend speex", "default", AecBackend::Speex),
+            (
+                "start --aec-device speaker --aec-backend speex",
+                "speaker",
+                AecBackend::Speex,
+            ),
+            (
+                "start --aec-backend speex --aec-device speaker",
+                "speaker",
+                AecBackend::Speex,
+            ),
+        ] {
+            let opts = parse(args).unwrap().unwrap();
+            assert_eq!(opts.aec_device.as_deref(), Some(endpoint));
+            assert_eq!(opts.aec_backend, backend);
+        }
+        for invalid in [
+            "start --aec-backend",
+            "start --aec-backend other",
+            "tone --aec-backend speex",
+        ] {
+            assert!(parse(invalid).is_err());
+        }
     }
 
     #[test]

@@ -1,5 +1,7 @@
 use super::Status;
-use crate::{echo_filter::EchoFilter, processing::SAMPLES};
+use crate::processing::SAMPLES;
+use lyaudio_virtual_mic::aec::{AecBackend, SonoraFilter};
+use lyaudio_virtual_mic::echo_filter::EchoFilter;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -11,7 +13,7 @@ const FRAME: Duration = Duration::from_millis(10);
 const TAIL: Duration = Duration::from_millis(900);
 const SLACK: Duration = Duration::from_millis(20);
 const DEVICE_CHECK: Duration = Duration::from_millis(500);
-const SILENCE: [i16; SAMPLES] = [0; SAMPLES];
+const SILENCE: [i16; SAMPLES * 2] = [0; SAMPLES * 2];
 
 trait Filter {
     fn push_reference(&mut self, samples: &[i16]);
@@ -19,20 +21,35 @@ trait Filter {
     fn reset(&mut self);
 }
 
-impl Filter for EchoFilter {
+enum SessionFilter {
+    Sonora(Box<SonoraFilter>),
+    Speex(Box<EchoFilter>),
+}
+
+impl Filter for SessionFilter {
     fn push_reference(&mut self, samples: &[i16]) {
-        self.push_reference(samples);
+        match self {
+            Self::Sonora(filter) => filter.push_reference(samples),
+            Self::Speex(filter) => filter.push_reference(samples),
+        }
     }
     fn process(&mut self, samples: &mut [i16; SAMPLES]) -> bool {
-        self.process(samples)
+        match self {
+            Self::Sonora(filter) => filter.process(samples),
+            Self::Speex(filter) => filter.process(samples),
+        }
     }
     fn reset(&mut self) {
-        self.reset();
+        match self {
+            Self::Sonora(filter) => filter.reset(),
+            Self::Speex(filter) => filter.reset(),
+        }
     }
 }
 
 struct ReferenceState<F> {
     filter: F,
+    channels: usize,
     available: bool,
     last_signal: Option<Instant>,
     end: Instant,
@@ -40,9 +57,10 @@ struct ReferenceState<F> {
 }
 
 impl<F: Filter> ReferenceState<F> {
-    fn new(filter: F) -> Self {
+    fn new(filter: F, channels: u16) -> Self {
         Self {
             filter,
+            channels: channels.into(),
             available: false,
             last_signal: None,
             end: Instant::now(),
@@ -73,7 +91,8 @@ impl<F: Filter> ReferenceState<F> {
 
     fn pad_until(&mut self, until: Instant) {
         while self.last_signal.is_some() && self.end + FRAME <= until {
-            self.filter.push_reference(&SILENCE);
+            self.filter
+                .push_reference(&SILENCE[..SAMPLES * self.channels]);
             self.end += FRAME;
             self.quiet = true;
         }
@@ -92,7 +111,8 @@ impl<F: Filter> ReferenceState<F> {
         if discontinuity && signal && !self.quiet {
             self.clear();
         }
-        let packet_duration = Duration::from_micros(samples.len() as u64 * 1_000_000 / 48_000);
+        let frames = samples.len() / self.channels;
+        let packet_duration = Duration::from_micros(frames as u64 * 1_000_000 / 48_000);
         if now.saturating_duration_since(self.end) > packet_duration + SLACK {
             self.pad_until(now - packet_duration);
         }
@@ -120,15 +140,22 @@ impl<F: Filter> ReferenceState<F> {
 }
 
 pub(super) struct ReferenceCapture {
-    state: Arc<Mutex<ReferenceState<EchoFilter>>>,
+    state: Arc<Mutex<ReferenceState<SessionFilter>>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl ReferenceCapture {
     #[cfg(windows)]
-    pub(super) fn open(endpoint: &str) -> Result<Self, String> {
-        let state = Arc::new(Mutex::new(ReferenceState::new(EchoFilter::new()?)));
+    pub(super) fn open(endpoint: &str, backend: AecBackend) -> Result<Self, String> {
+        let filter = match backend {
+            AecBackend::Sonora => SessionFilter::Sonora(Box::default()),
+            AecBackend::Speex => SessionFilter::Speex(Box::new(EchoFilter::new()?)),
+        };
+        let state = Arc::new(Mutex::new(ReferenceState::new(
+            filter,
+            backend.reference_channels(),
+        )));
         let stop = Arc::new(AtomicBool::new(false));
         let worker = thread::Builder::new()
             .name("aec-reference".into())
@@ -138,7 +165,7 @@ impl ReferenceCapture {
                 let endpoint = endpoint.to_owned();
                 move || {
                     while !stop.load(Ordering::Acquire) {
-                        let _ = stream(&endpoint, &state, &stop);
+                        let _ = stream(&endpoint, backend, &state, &stop);
                         state.lock().unwrap().disconnect();
                         if !stop.load(Ordering::Acquire) {
                             thread::park_timeout(DEVICE_CHECK);
@@ -155,7 +182,7 @@ impl ReferenceCapture {
     }
 
     #[cfg(not(windows))]
-    pub(super) fn open(_: &str) -> Result<Self, String> {
+    pub(super) fn open(_: &str, _: AecBackend) -> Result<Self, String> {
         Err("WASAPI playback reference requires Windows".to_string())
     }
 
@@ -167,15 +194,16 @@ impl ReferenceCapture {
 #[cfg(windows)]
 fn stream(
     endpoint: &str,
-    state: &Mutex<ReferenceState<EchoFilter>>,
+    backend: AecBackend,
+    state: &Mutex<ReferenceState<SessionFilter>>,
     stop: &AtomicBool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use lyaudio_virtual_mic::wasapi::{Capture, CaptureFormat};
 
-    let mut capture = Capture::open(endpoint, CaptureFormat::EchoReference)?;
+    let mut capture = Capture::open(endpoint, CaptureFormat::EchoReference(backend))?;
     state.lock().unwrap().available = true;
     let mut next_check = Instant::now() + DEVICE_CHECK;
-    let mut samples = Vec::with_capacity(SAMPLES);
+    let mut samples = Vec::with_capacity(SAMPLES * usize::from(backend.reference_channels()));
     while !stop.load(Ordering::Acquire) {
         if Instant::now() >= next_check {
             if !capture.is_current()? {
@@ -241,13 +269,15 @@ mod tests {
 
     #[test]
     fn pauses_advance_reference_keep_the_tail_and_expire_after_nine_hundred_ms() {
-        let mut state = ReferenceState::new(Probe::default());
+        let mut state = ReferenceState::new(Probe::default(), 2);
         let now = Instant::now();
         state.available = true;
-        state.accept(&[10; SAMPLES], false, now);
+        state.accept(&[10; SAMPLES * 2], false, now);
         state.idle(now + Duration::from_millis(55));
-        assert_eq!(state.filter.reference.len(), 4 * SAMPLES);
-        assert!(state.filter.reference[SAMPLES..].iter().all(|&s| s == 0));
+        assert_eq!(state.filter.reference.len(), 4 * SAMPLES * 2);
+        assert!(state.filter.reference[SAMPLES * 2..]
+            .iter()
+            .all(|&s| s == 0));
         assert!(state.process(&mut [0; SAMPLES], now + FRAME * 89) == Status::Active);
         let mut dry = [12; SAMPLES];
         assert!(state.process(&mut dry, now + TAIL) == Status::Waiting);
@@ -259,13 +289,13 @@ mod tests {
 
     #[test]
     fn discontinuity_during_signal_clears_alignment_but_silent_gaps_do_not() {
-        let mut state = ReferenceState::new(Probe::default());
+        let mut state = ReferenceState::new(Probe::default(), 1);
         let now = Instant::now();
         state.accept(&[1; SAMPLES], true, now);
         state.accept(&[2; SAMPLES], true, now + FRAME);
         assert_eq!(state.filter.reference, [2; SAMPLES]);
         assert_eq!(state.filter.resets, 1);
-        state.accept(&SILENCE, true, now + FRAME * 2);
+        state.accept(&SILENCE[..SAMPLES], true, now + FRAME * 2);
         state.accept(&[3; SAMPLES], true, now + FRAME * 3);
         assert_eq!(state.filter.resets, 1);
         assert_eq!(state.filter.reference.len(), 3 * SAMPLES);
@@ -273,7 +303,7 @@ mod tests {
 
     #[test]
     fn device_reopen_discards_old_reference_and_bypasses_while_unavailable() {
-        let mut state = ReferenceState::new(Probe::default());
+        let mut state = ReferenceState::new(Probe::default(), 1);
         let mut dry = [5; SAMPLES];
         let now = Instant::now();
         state.available = true;

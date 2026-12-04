@@ -6,6 +6,8 @@ import 'lan_discovery.dart';
 
 enum RouteKind { microphone, computer }
 
+enum AecBackend { sonora, speex }
+
 class Adapter {
   const Adapter(this.address, this.name, {this.prefixLength});
   final int? prefixLength;
@@ -60,6 +62,7 @@ abstract interface class DesktopRuntime {
     int port,
     String endpoint, {
     String? echoReference,
+    AecBackend aecBackend = AecBackend.sonora,
     bool aiDenoise = false,
   });
   Future<Map<String, dynamic>> load();
@@ -372,6 +375,7 @@ class WindowsRuntime implements DesktopRuntime {
     int port,
     String endpoint, {
     String? echoReference,
+    AecBackend aecBackend = AecBackend.sonora,
     bool aiDenoise = false,
   }) => [
     'start',
@@ -381,7 +385,12 @@ class WindowsRuntime implements DesktopRuntime {
     '--stop-on-stdin-close',
     if (route == RouteKind.computer) ...['--endpoint', endpoint],
     if (route == RouteKind.microphone) ...[
-      if (echoReference != null) ...['--aec-device', echoReference],
+      if (echoReference != null) ...[
+        '--aec-backend',
+        aecBackend.name,
+        '--aec-device',
+        echoReference,
+      ],
       if (aiDenoise) '--ai-denoise',
     ],
   ];
@@ -393,6 +402,7 @@ class WindowsRuntime implements DesktopRuntime {
     int port,
     String endpoint, {
     String? echoReference,
+    AecBackend aecBackend = AecBackend.sonora,
     bool aiDenoise = false,
   }) async {
     if (InternetAddress.tryParse(address)?.type != InternetAddressType.IPv4) {
@@ -408,6 +418,7 @@ class WindowsRuntime implements DesktopRuntime {
         port,
         endpoint,
         echoReference: echoReference,
+        aecBackend: aecBackend,
         aiDenoise: aiDenoise,
       ),
       workingDirectory: bin.path,

@@ -1,3 +1,4 @@
+use crate::aec::AecBackend;
 use crate::devices::{endpoint_id, ComApartment};
 use crate::sender::Format;
 use std::io;
@@ -69,16 +70,17 @@ pub struct Capture {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CaptureFormat {
     DeviceMix,
-    EchoReference,
+    EchoReference(AecBackend),
 }
 
-fn reference_format() -> WAVEFORMATEX {
+fn reference_format(backend: AecBackend) -> WAVEFORMATEX {
+    let channels = backend.reference_channels();
     WAVEFORMATEX {
         wFormatTag: WAVE_FORMAT_PCM as u16,
-        nChannels: 1,
+        nChannels: channels,
         nSamplesPerSec: 48_000,
-        nAvgBytesPerSec: 96_000,
-        nBlockAlign: 2,
+        nAvgBytesPerSec: 96_000 * u32::from(channels),
+        nBlockAlign: 2 * channels,
         wBitsPerSample: 16,
         cbSize: 0,
     }
@@ -101,20 +103,23 @@ impl Capture {
                 device
             };
             let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
-            let reference = reference_format();
+            let reference;
             let mix;
             let (wave_ptr, flags, buffer_duration) = match mode {
                 CaptureFormat::DeviceMix => {
                     mix = MixFormat(client.GetMixFormat()?);
                     (mix.0.cast_const(), AUDCLNT_STREAMFLAGS_LOOPBACK, 10_000_000)
                 }
-                CaptureFormat::EchoReference => (
-                    &reference as *const _,
-                    AUDCLNT_STREAMFLAGS_LOOPBACK
-                        | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
-                        | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-                    400_000,
-                ),
+                CaptureFormat::EchoReference(backend) => {
+                    reference = reference_format(backend);
+                    (
+                        &reference as *const _,
+                        AUDCLNT_STREAMFLAGS_LOOPBACK
+                            | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+                            | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                        400_000,
+                    )
+                }
             };
             let wave = *wave_ptr;
             let subtype = if u32::from(wave.wFormatTag) == WAVE_FORMAT_EXTENSIBLE {
@@ -137,7 +142,7 @@ impl Capture {
                 None,
             )?;
             let capture = client.GetService()?;
-            let default_device = if use_default && mode == CaptureFormat::EchoReference {
+            let default_device = if use_default && matches!(mode, CaptureFormat::EchoReference(_)) {
                 Some((devices, endpoint_id(&device)?))
             } else {
                 None
@@ -220,16 +225,19 @@ mod tests {
 
     #[test]
     #[ignore = "requires an active Windows render endpoint"]
-    fn opens_default_and_explicit_device_for_48khz_mono_reference() {
-        let capture = Capture::open("default", CaptureFormat::EchoReference).unwrap();
-        let id = endpoint_id(&capture.device).unwrap();
-        assert!(capture.is_current().unwrap());
-        drop(capture);
-        let capture = Capture::open(&id, CaptureFormat::EchoReference).unwrap();
-        assert_eq!(capture.format.sample_rate, 48_000);
-        assert_eq!(capture.format.channels, 1);
-        assert_eq!(capture.format.encoding, 3);
-        assert!(capture.is_current().unwrap());
+    fn opens_default_and_explicit_device_for_each_reference_format() {
+        for backend in [AecBackend::Sonora, AecBackend::Speex] {
+            let mode = CaptureFormat::EchoReference(backend);
+            let capture = Capture::open("default", mode).unwrap();
+            let id = endpoint_id(&capture.device).unwrap();
+            assert!(capture.is_current().unwrap());
+            drop(capture);
+            let capture = Capture::open(&id, mode).unwrap();
+            assert_eq!(capture.format.sample_rate, 48_000);
+            assert_eq!(capture.format.channels, backend.reference_channels());
+            assert_eq!(capture.format.encoding, 3);
+            assert!(capture.is_current().unwrap());
+        }
     }
 
     #[test]
