@@ -1,6 +1,6 @@
 # Windows 音频子进程接口
 
-Windows 发布包中的两个音频引擎均从 `windows-virtual-mic` 的 Cargo 工程构建。手机输入运行 `LyAudioMic.exe`，电脑声音运行 `LyAudioSender.exe`。发送器使用 WASAPI 回环采集，局域网设备发现由 Flutter 桌面端响应 UDP 65527。C++ 构建入口 `windows-aec/` 只编译回声消除库，复用 `server-core/src/aec/` 中的滤波代码。其余历史发送器源码仅供查阅。
+Windows 发布包中的两个音频引擎均从 `windows-virtual-mic` 的 Cargo 工程构建。手机输入运行 `LyAudioMic.exe`，电脑声音运行 `LyAudioSender.exe`。发送器使用 WASAPI 回环采集，局域网设备发现由 Flutter 桌面端响应 UDP 65527。参考采集和电脑声音发送共用 Rust WASAPI 实现。麦克风进程内的 Rust 代码负责参考对齐和会话状态，通过静态链接调用 SpeexDSP 的 C 自适应滤波内核。其余历史发送器源码仅供查阅。
 
 桌面端按音频方向选择子进程。手机麦克风和电脑声音可以独立启动和停止。两个引擎都支持下列命令。
 

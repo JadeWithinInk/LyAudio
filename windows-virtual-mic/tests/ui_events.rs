@@ -166,24 +166,12 @@ fn attached_backend_reports_ready_and_detaches_only_its_own_port() {
     std::fs::remove_dir(directory).unwrap();
 }
 #[test]
-fn missing_aec_plugin_preserves_phone_audio() {
-    let folder = std::env::temp_dir().join(format!("lyaudio-aec-bypass-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
-    let executable = folder.join(format!("LyAudioMic{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(env!("CARGO_BIN_EXE_LyAudioMic"), &executable).unwrap();
-
-    let mut cmd = Command::new(executable);
-    cmd.args([
-        "start",
+fn unavailable_aec_endpoint_preserves_phone_audio() {
+    let mut backend = Backend::spawn(command().args([
         "--no-attach",
-        "--bind",
-        "127.0.0.1:0",
-        "--events-json",
-        "--stop-on-stdin-close",
         "--aec-device",
-        "default",
-    ]);
-    let mut backend = Backend::spawn(&mut cmd);
+        "missing-LyAudio-test-endpoint",
+    ]));
     let ready = backend.expect("ready");
     let mut phone = TcpStream::connect(ready["address"].as_str().unwrap()).unwrap();
     phone.write_all(b"ASMIC001").unwrap();
@@ -191,19 +179,15 @@ fn missing_aec_plugin_preserves_phone_audio() {
     phone.read_exact(&mut ack).unwrap();
     assert_eq!(ack, [1]);
     backend.expect("connected");
-    let event = backend.expect("aec");
-    assert_eq!(event["state"], "bypass");
-    assert!(event["message"]
-        .as_str()
-        .unwrap()
-        .contains("lyaudio_aec.dll"));
+    if cfg!(windows) {
+        assert_eq!(backend.expect("aec")["state"], "waiting");
+    }
     phone.write_all(&8192i16.to_le_bytes().repeat(480)).unwrap();
+    assert_eq!(backend.expect("aec")["state"], "bypass");
     let until = Instant::now() + Duration::from_secs(3);
     while backend.expect("level")["peak"] != 0.25 {
         assert!(Instant::now() < until);
     }
     drop(backend.child.stdin.take());
     assert!(backend.child.wait().unwrap().success());
-    drop(backend);
-    std::fs::remove_dir_all(folder).unwrap();
 }

@@ -16,10 +16,12 @@ path = "src/speaker_main.rs"
 
 [dependencies]
 ctrlc = "3.4"
-libloading = "0.8.9"
 nnnoiseless = { version = "=0.5.2", default-features = false }
 serde_json = "1"
 usbip-audio = { git = "https://github.com/network-audio/usbip-audio.git", rev = "58032ab0664ffec1d0c178f40a3a69359c21f597" }
+
+[build-dependencies]
+cc = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61.3", features = [

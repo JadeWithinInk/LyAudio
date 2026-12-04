@@ -1,8 +1,10 @@
 use lyaudio_virtual_mic::{devices, events};
 mod echo;
+mod echo_filter;
 mod phone;
 mod processing;
 mod source;
+mod speex;
 
 use events::Events;
 use serde_json::json;

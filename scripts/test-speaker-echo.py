@@ -91,10 +91,122 @@ def one_run(bundle, endpoint, device, render, microphone, enabled):
     return [median_peak(7, 10.5), median_peak(12, 15.5), median_peak(17, 19.5)]
 
 
+def playback_ticks(device, stereo, length):
+    if stereo is None:
+        start = time.monotonic()
+        for i in range(0, length, FRAME):
+            time.sleep(max(0, start + i / RATE - time.monotonic()))
+            yield i
+        return
+
+    ticks = queue.SimpleQueue()
+    position = 0
+
+    def render(out, frames, _timing, status):
+        nonlocal position
+        if status.output_underflow or frames != FRAME:
+            ticks.put(RuntimeError(f"Test output lost its {FRAME}-sample cadence: {status}"))
+            raise sd.CallbackAbort
+        if position == length:
+            out.fill(0)
+            raise sd.CallbackStop
+        out[:] = stereo[position:position + frames]
+        ticks.put(position)
+        position += frames
+
+    with sd.OutputStream(device=device, samplerate=RATE, channels=2, blocksize=FRAME,
+                         latency=0.03, dtype="float32", callback=render):
+        for _ in range(0, length, FRAME):
+            tick = ticks.get(timeout=3)
+            if isinstance(tick, Exception):
+                raise tick
+            yield tick
+
+
+def collect(bundle, device, flags, segments):
+    from concurrent.futures import ThreadPoolExecutor
+    from test_ai_denoise import BLOCK, read_usb_block, receiver
+
+    if any(len(mic) % FRAME or (stereo is not None and len(stereo) != len(mic)) for stereo, mic in segments):
+        raise ValueError("Expected matching whole 10 ms frames")
+    total = sum(len(mic) for _, mic in segments)
+    if total % BLOCK:
+        raise ValueError("Expected a whole number of USB blocks")
+    readable = queue.SimpleQueue()
+    with receiver(bundle / "LyAudioMic.exe", flags) as (_, phone, usb):
+        def drain():
+            out = np.empty(total, dtype="<i2")
+            for offset in range(0, total, BLOCK):
+                readable.get(timeout=5)
+                out[offset:offset + BLOCK] = read_usb_block(usb, offset // BLOCK + 1)
+            return out
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            reading = pool.submit(drain)
+            sent = 0
+            for stereo, mic in segments:
+                for i in playback_ticks(device, stereo, len(mic)):
+                    phone.sendall(mic[i:i + FRAME].tobytes())
+                    sent += FRAME
+                    if sent % BLOCK == 0:
+                        readable.put(None)
+            return reading.result(timeout=5)
+
+
+def test_pauses(bundle, endpoint, device):
+    from test_ai_denoise import align
+
+    idle_frames = 160
+    burst_frames = 620
+    pauses = [(250, 270), (425, 453)]
+    segments = []
+    for seed in (543, 2415):
+        rng = np.random.default_rng(seed)
+        far = (0.23 * np.convolve(rng.normal(size=burst_frames * FRAME), np.ones(15) / 15,
+                                  mode="same")).astype("float32")
+        probe = rng.integers(-1500, 1501, idle_frames * FRAME, dtype=np.int16)
+        for first, last in pauses:
+            far[first * FRAME:last * FRAME] = 0
+        mic = np.zeros(len(far), dtype="<i2")
+        mic[20 * FRAME:] = (14745 * far[:-20 * FRAME]).astype("<i2")
+        segments.extend([(np.column_stack((far, far)), mic), (None, probe)])
+
+    captured = collect(bundle, device, ["--aec-device", endpoint], segments)
+    offset = 0
+    for burst, idle in zip(segments[::2], segments[1::2]):
+        _, mic = burst
+        _, probe = idle
+        marker = 110 * FRAME
+        reference = probe[marker:marker + 25 * FRAME]
+        received, lag = align(reference.astype(float), captured.astype(float), offset + len(mic) + marker)
+        if not np.array_equal(received, reference):
+            raise RuntimeError("Near-end probe changed after one second without playback")
+
+        def erle(windows):
+            input_power = output_power = 0.0
+            for first, last in windows:
+                a, b = first * FRAME, last * FRAME
+                original = mic[a:b].astype(float)
+                result = captured[offset + lag + a:offset + lag + b].astype(float)
+                if len(result) != len(original):
+                    raise RuntimeError("Incomplete USB capture")
+                input_power += original @ original
+                output_power += result @ result
+            return 10 * np.log10(input_power / max(1.0, output_power))
+
+        steady = erle([(200, burst_frames)])
+        tails = erle([(first + 12, first + 19) for first, _ in pauses])
+        print(f"ERLE {steady:.2f} dB, delayed echo during pauses {tails:.2f} dB, "
+              f"idle near-end probe bit-exact, USB lag {lag} samples")
+        if steady <= 8 or tails <= 5:
+            raise RuntimeError("Echo attenuation below threshold after startup or playback restart")
+        offset += len(mic) + len(probe)
+
+
 def test_speech(bundle, endpoint, device, sample_dir):
     from scipy import signal
     from scipy.io import wavfile
-    from test_ai_denoise import align, measures, read_usb_block, receiver, rms, synthesize
+    from test_ai_denoise import align, measures, rms, synthesize
 
     _, listener = synthesize()
     _, speaker = synthesize("Tomorrow morning we will meet at the station and take the train to the coast.",
@@ -115,46 +227,10 @@ def test_speech(bundle, endpoint, device, sample_dir):
     mic = np.clip(np.rint(near + echo + fan), -32768, 32767).astype("<i2")
     stereo = np.column_stack((far, far)).astype("float32")
 
-    def collect(flags):
-        from concurrent.futures import ThreadPoolExecutor
-        playback = queue.SimpleQueue()
-        position = 0
-
-        def render(out, frames, _timing, status):
-            nonlocal position
-            if status.output_underflow:
-                playback.put(RuntimeError("The test playback endpoint underran"))
-                raise sd.CallbackAbort
-            if position == duration:
-                out.fill(0)
-                raise sd.CallbackStop
-            out[:] = stereo[position:position + frames]
-            playback.put((position, frames))
-            position += frames
-
-        with receiver(bundle / "LyAudioMic.exe", flags) as (_, phone, usb):
-            def drain():
-                return np.concatenate([read_usb_block(usb, seq + 1)
-                                       for seq in range(duration // (4 * FRAME))])
-
-            with ThreadPoolExecutor(max_workers=1) as pool, sd.OutputStream(
-                    device=device, samplerate=RATE, channels=2, blocksize=FRAME,
-                    latency=0.03, dtype="float32", callback=render):
-                sent = 0
-                reading = None
-                while sent < duration:
-                    item = playback.get(timeout=3)
-                    if isinstance(item, Exception):
-                        raise item
-                    i, frames = item
-                    phone.sendall(mic[i:i + frames].tobytes())
-                    sent += frames
-                    if reading is None and sent >= 3 * FRAME:
-                        reading = pool.submit(drain)
-                return reading.result(timeout=4)
-
     aec = ["--aec-device", endpoint]
-    outputs = {"original": mic, "aec": collect(aec), "aec-ai": collect([*aec, "--ai-denoise"])}
+    segments = [(stereo, mic)]
+    outputs = {"original": mic, "aec": collect(bundle, device, aec, segments),
+               "aec-ai": collect(bundle, device, [*aec, "--ai-denoise"], segments)}
     start, stop = 7 * RATE, 16 * RATE
     reference = near[start:stop]
     results = {}
@@ -180,7 +256,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--speaker", required=True, help="Unique substring of a test output's name")
-    parser.add_argument("--speech-with-ai", action="store_true", help="Test spoken double-talk and fan noise")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--pauses", action="store_true", help="Test delayed echo, idle bypass and playback restart")
+    mode.add_argument("--speech-with-ai", action="store_true", help="Test spoken double-talk and fan noise")
     parser.add_argument("--sample-dir", type=Path, help="Save the synthetic speech comparison WAV files")
     args = parser.parse_args()
     bundle = args.bundle.resolve()
@@ -193,6 +271,9 @@ def main():
              and sd.query_devices(i)["max_output_channels"] >= 2]
     if len(ports) != 1:
         parser.error("Cannot identify the same stereo WASAPI test output")
+    if args.pauses:
+        test_pauses(bundle, endpoints[0]["id"], ports[0])
+        return
     if args.speech_with_ai:
         test_speech(bundle, endpoints[0]["id"], ports[0], args.sample_dir)
         return

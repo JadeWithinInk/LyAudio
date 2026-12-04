@@ -5,10 +5,6 @@ on:
     paths:
       - desktop/**
       - windows-virtual-mic/**
-      - windows-aec/**
-      - server-core/src/aec/**
-      - server-core/tests/aec*.py
-      - server-core/tests/echo_filter.cpp
       - protos/**
       - LICENSE
       - scripts/build-windows-*.ps1
@@ -51,9 +47,6 @@ jobs:
     needs: version
     runs-on: windows-2022
     timeout-minutes: 45
-    env:
-      VCPKG_COMMIT: 866e9e258a76437074a5cf02d4c2d71b53bff2f8
-      VCPKG_BINARY_SOURCES: 'clear;default,readwrite'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,17 +55,6 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11.6
-        with:
-          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
-      - name: Identify the Windows toolchain image
-        id: image
-        run: '"version=$env:ImageVersion" >> $env:GITHUB_OUTPUT'
-      - name: Cache vcpkg binary packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: vcpkg-windows-2022-${{ steps.image.outputs.version }}-x64-windows-static-md-${{ env.VCPKG_COMMIT }}-${{ hashFiles('windows-aec/vcpkg.json') }}
       - name: Cache Cargo downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -81,7 +63,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
           key: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('windows-virtual-mic/Cargo.lock') }}
-      - name: Test native microphone
+      - name: Test native audio engines
         run: cargo test --locked --manifest-path windows-virtual-mic/Cargo.toml
       - name: Build desktop and native engines
         run: ./scripts/build-windows-desktop.ps1
@@ -90,10 +72,11 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           $bundle = 'desktop/build/windows/x64/runner/Release'
-          $required = @('LyAudio.exe', 'LyAudioMic.exe', 'LyAudioSender.exe', 'lyaudio_aec.dll', 'flutter_windows.dll', 'data/app.so', 'data/icudtl.dat', 'data/flutter_assets', 'licenses/LyAudio.txt')
+          $required = @('LyAudio.exe', 'LyAudioMic.exe', 'LyAudioSender.exe', 'flutter_windows.dll', 'data/app.so', 'data/icudtl.dat', 'data/flutter_assets', 'licenses/LyAudio.txt', 'licenses/SpeexDSP/COPYING', 'licenses/SpeexDSP/NOTICE')
           foreach ($item in $required) {
             if (!(Test-Path -LiteralPath (Join-Path $bundle $item))) { throw "Missing $item" }
           }
+          if (Test-Path -LiteralPath (Join-Path $bundle 'lyaudio_aec.dll')) { throw 'Stale AEC DLL in the release bundle' }
           Compress-Archive -Path "$bundle/*" -DestinationPath "LyAudio-$env:VERSION-windows-x64.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

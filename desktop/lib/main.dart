@@ -86,48 +86,22 @@ class _DeskHomeState extends State<DeskHome> {
         child: LayoutBuilder(
           builder: (c, size) {
             final narrow = size.maxWidth < 940, tiny = size.maxWidth < 540;
-            final side = NavigationPane(
-              rail: narrow,
-              selected: page,
-              onSelect: (i) => setState(() => page = i),
-              host: desk.host,
-              labels: labels,
-              icons: icons,
+            final refreshButton = IconButton(
+              tooltip: '刷新设备',
+              onPressed: desk.refreshing ? null : desk.refresh,
+              icon: desk.refreshing
+                  ? SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: s.cyan,
+                      ),
+                    )
+                  : const Icon(Icons.refresh_rounded, size: 20),
             );
             final content = Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 2, 4, 16),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          labels[page],
-                          style: TextStyle(
-                            color: s.ink,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 24,
-                            height: 1.34,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '刷新设备',
-                        onPressed: desk.refreshing ? null : desk.refresh,
-                        icon: desk.refreshing
-                            ? SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: s.cyan,
-                                ),
-                              )
-                            : const Icon(Icons.refresh_rounded, size: 20),
-                      ),
-                    ],
-                  ),
-                ),
                 if (desk.discoveryError.isNotEmpty)
                   Text(desk.discoveryError, style: TextStyle(color: s.warn)),
                 if (desk.notice.isNotEmpty)
@@ -159,17 +133,32 @@ class _DeskHomeState extends State<DeskHome> {
                       child: content,
                     ),
                   ),
-                  NavigationBar(
-                    height: 62,
-                    selectedIndex: page,
-                    onDestinationSelected: (i) => setState(() => page = i),
-                    destinations: [
-                      for (int i = 0; i < labels.length; i++)
-                        NavigationDestination(
-                          icon: Icon(icons[i]),
-                          label: labels[i],
+                  Material(
+                    color: s.mid,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: NavigationBar(
+                            height: 62,
+                            backgroundColor: s.mid,
+                            selectedIndex: page,
+                            onDestinationSelected: (i) =>
+                                setState(() => page = i),
+                            destinations: [
+                              for (int i = 0; i < labels.length; i++)
+                                NavigationDestination(
+                                  icon: Icon(icons[i]),
+                                  label: labels[i],
+                                ),
+                            ],
+                          ),
                         ),
-                    ],
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: refreshButton,
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               );
@@ -183,7 +172,15 @@ class _DeskHomeState extends State<DeskHome> {
                     width: narrow
                         ? QingSteel.sizeSidebarWRail
                         : QingSteel.sizeSidebarW,
-                    child: side,
+                    child: NavigationPane(
+                      rail: narrow,
+                      selected: page,
+                      onSelect: (i) => setState(() => page = i),
+                      host: desk.host,
+                      labels: labels,
+                      icons: icons,
+                      refreshButton: refreshButton,
+                    ),
                   ),
                   const SizedBox(width: 20),
                   Expanded(child: content),
@@ -206,6 +203,7 @@ class NavigationPane extends StatelessWidget {
     required this.host,
     required this.labels,
     required this.icons,
+    required this.refreshButton,
   });
   final bool rail;
   final int selected;
@@ -213,6 +211,7 @@ class NavigationPane extends StatelessWidget {
   final HostInfo? host;
   final List<String> labels;
   final List<IconData> icons;
+  final Widget refreshButton;
 
   @override
   Widget build(BuildContext c) {
@@ -320,28 +319,38 @@ class NavigationPane extends StatelessWidget {
                 ),
               ),
             const Spacer(),
-            if (!rail && host != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(10, 4, 6, 0),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.desktop_windows_outlined,
-                      size: 16,
-                      color: s.outline,
-                    ),
-                    const SizedBox(width: 9),
-                    Expanded(
-                      child: Text(
-                        host!.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: mono(c, size: 12, color: s.muted),
+            Row(
+              mainAxisAlignment: rail
+                  ? MainAxisAlignment.center
+                  : MainAxisAlignment.end,
+              children: [
+                if (!rail && host != null)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 10),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.desktop_windows_outlined,
+                            size: 16,
+                            color: s.outline,
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Text(
+                              host!.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: mono(c, size: 12, color: s.muted),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
-              ),
+                  ),
+                refreshButton,
+              ],
+            ),
           ],
         ),
       ),

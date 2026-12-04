@@ -1,10 +1,12 @@
-use crate::devices::ComApartment;
+use crate::devices::{endpoint_id, ComApartment};
 use crate::sender::Format;
 use std::io;
-use windows::core::{GUID, HSTRING};
+use windows::core::{Interface, GUID, HSTRING};
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator,
-    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator,
+    IMMEndpoint, MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY,
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+    AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE,
     WAVEFORMATEX, WAVEFORMATEXTENSIBLE, WAVE_FORMAT_PCM,
 };
 use windows::Win32::Media::KernelStreaming::{KSDATAFORMAT_SUBTYPE_PCM, WAVE_FORMAT_EXTENSIBLE};
@@ -59,43 +61,87 @@ pub struct Capture {
     silence: Vec<u8>,
     capture: IAudioCaptureClient,
     client: IAudioClient,
+    device: IMMDevice,
+    default_device: Option<(IMMDeviceEnumerator, String)>,
     _apartment: ComApartment,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CaptureFormat {
+    DeviceMix,
+    EchoReference,
+}
+
+fn reference_format() -> WAVEFORMATEX {
+    WAVEFORMATEX {
+        wFormatTag: WAVE_FORMAT_PCM as u16,
+        nChannels: 1,
+        nSamplesPerSec: 48_000,
+        nAvgBytesPerSec: 96_000,
+        nBlockAlign: 2,
+        wBitsPerSample: 16,
+        cbSize: 0,
+    }
+}
+
 impl Capture {
-    pub fn open(endpoint: &str) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn open(endpoint: &str, mode: CaptureFormat) -> Result<Self, Box<dyn std::error::Error>> {
         let apartment = ComApartment::enter()?;
         unsafe {
             let devices: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let device = if endpoint == "default" {
+            let use_default = endpoint.is_empty() || endpoint == "default";
+            let device = if use_default {
                 devices.GetDefaultAudioEndpoint(eRender, eConsole)?
             } else {
-                devices.GetDevice(&HSTRING::from(endpoint))?
+                let device = devices.GetDevice(&HSTRING::from(endpoint))?;
+                if device.cast::<IMMEndpoint>()?.GetDataFlow()? != eRender {
+                    return Err(io::Error::other("Expected a playback endpoint").into());
+                }
+                device
             };
             let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
-            let mix = MixFormat(client.GetMixFormat()?);
-            let wave = *mix.0;
+            let reference = reference_format();
+            let mix;
+            let (wave_ptr, flags, buffer_duration) = match mode {
+                CaptureFormat::DeviceMix => {
+                    mix = MixFormat(client.GetMixFormat()?);
+                    (mix.0.cast_const(), AUDCLNT_STREAMFLAGS_LOOPBACK, 10_000_000)
+                }
+                CaptureFormat::EchoReference => (
+                    &reference as *const _,
+                    AUDCLNT_STREAMFLAGS_LOOPBACK
+                        | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+                        | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                    400_000,
+                ),
+            };
+            let wave = *wave_ptr;
             let subtype = if u32::from(wave.wFormatTag) == WAVE_FORMAT_EXTENSIBLE {
                 if usize::from(wave.cbSize)
                     < size_of::<WAVEFORMATEXTENSIBLE>() - size_of::<WAVEFORMATEX>()
                 {
                     return Err(io::Error::other("Incomplete WASAPI extensible format").into());
                 }
-                Some((*mix.0.cast::<WAVEFORMATEXTENSIBLE>()).SubFormat)
+                Some((*wave_ptr.cast::<WAVEFORMATEXTENSIBLE>()).SubFormat)
             } else {
                 None
             };
             let format = wire_format(wave, subtype)?;
             client.Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_LOOPBACK,
-                10_000_000,
+                flags,
+                buffer_duration,
                 0,
-                mix.0,
+                wave_ptr,
                 None,
             )?;
             let capture = client.GetService()?;
+            let default_device = if use_default && mode == CaptureFormat::EchoReference {
+                Some((devices, endpoint_id(&device)?))
+            } else {
+                None
+            };
             client.Start()?;
             Ok(Self {
                 format,
@@ -103,14 +149,31 @@ impl Capture {
                 silence: Vec::new(),
                 capture,
                 client,
+                device,
+                default_device,
                 _apartment: apartment,
             })
         }
     }
 
+    pub fn is_current(&self) -> windows::core::Result<bool> {
+        unsafe {
+            if self.device.GetState()? != DEVICE_STATE_ACTIVE {
+                return Ok(false);
+            }
+            match &self.default_device {
+                Some((devices, opened_id)) => {
+                    let selected = devices.GetDefaultAudioEndpoint(eRender, eConsole)?;
+                    Ok(endpoint_id(&selected)? == *opened_id)
+                }
+                None => Ok(true),
+            }
+        }
+    }
+
     pub fn read_packet(
         &mut self,
-        consume: impl FnOnce(&[u8]) -> io::Result<()>,
+        consume: impl FnOnce(&[u8], bool) -> io::Result<()>,
     ) -> Result<bool, Box<dyn std::error::Error>> {
         unsafe {
             if self.capture.GetNextPacketSize()? == 0 {
@@ -120,18 +183,21 @@ impl Capture {
             self.capture
                 .GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
             let bytes = frames as usize * self.stride;
+            // GetBuffer can report AUDCLNT_S_BUFFER_EMPTY after a packet-size query.
+            if frames == 0 {
+                return Ok(false);
+            }
+            let discontinuity = flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0;
             let result = if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
                 self.silence
                     .resize(bytes, if self.format.encoding == 2 { 128 } else { 0 });
-                consume(&self.silence)
-            } else if bytes == 0 {
-                Ok(())
+                consume(&self.silence, discontinuity)
             } else if data.is_null() {
                 Err(io::Error::other(
                     "WASAPI returned an empty buffer for audible frames",
                 ))
             } else {
-                consume(std::slice::from_raw_parts(data, bytes))
+                consume(std::slice::from_raw_parts(data, bytes), discontinuity)
             };
             self.capture.ReleaseBuffer(frames)?;
             result?;
@@ -151,6 +217,20 @@ impl Drop for Capture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires an active Windows render endpoint"]
+    fn opens_default_and_explicit_device_for_48khz_mono_reference() {
+        let capture = Capture::open("default", CaptureFormat::EchoReference).unwrap();
+        let id = endpoint_id(&capture.device).unwrap();
+        assert!(capture.is_current().unwrap());
+        drop(capture);
+        let capture = Capture::open(&id, CaptureFormat::EchoReference).unwrap();
+        assert_eq!(capture.format.sample_rate, 48_000);
+        assert_eq!(capture.format.channels, 1);
+        assert_eq!(capture.format.encoding, 3);
+        assert!(capture.is_current().unwrap());
+    }
 
     #[test]
     fn extensible_format_preserves_container_width_and_rejects_inconsistent_stride() {

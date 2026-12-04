@@ -23,9 +23,9 @@ Windows 接收端可以直接取得正在外放的数字参考。手机自带的
 ## 分帧、会话与故障
 
 - 手机仍以 48 kHz、单声道、16 位小端 PCM 发送。接收端跨 TCP 分片拼出 480 个样本，再交给滤波器。这样每帧为 10 ms，分帧额外等待最多约一帧。
-- 参考来自所选渲染端点的 WASAPI 共享模式回环。参考处理和采集绑定手机会话，手机断开后释放设备与滤波状态。播放短暂停顿时，继续推进零样本并最多保留约 900 ms 的参考历史，让仍在回传的句尾和反射声完成处理。参考信号只在电脑内存中处理。
+- Rust 接收器与电脑声音发送器共用 WASAPI 回环采集。接收器请求 48 kHz、单声道、16 位 PCM 作为回声参考，发送器按播放设备的混音格式取样。参考处理和采集绑定手机会话，手机断开后释放设备与滤波状态。播放短暂停顿时，继续推进零样本并最多保留约 900 ms 的参考历史，让仍在回传的句尾和反射声完成处理。参考信号只在电脑内存中处理。
 - 从最近约 720 ms 的播放参考中搜索与手机录音匹配的片段。取得稳定匹配后，用亚采样插值跟踪两台设备的时钟偏差，再由 SpeexDSP 的 120 ms 自适应滤波器估计音响直达声和房间反射。等待匹配和设备不可用时传送原声。独立的近端语音无需等待音响发声。
-- 界面区分等待参考、正在处理和旁路。加载模块失败时原声仍可用。输入电平取自送入虚拟麦克风的处理后 PCM。
+- 界面区分等待参考、正在处理和旁路。参考设备不可用时传递原声，并定期重新打开设备。输入电平取自送入虚拟麦克风的处理后 PCM。
 
 ## 适用边界
 
@@ -57,7 +57,7 @@ Windows x64 的 Release 测试用独立生成的两个声音代表音响和用�
 | 手机与电脑相差 100 ppm | 回声能量降低 11.1 dB |
 | 参考中断 350 ms 后恢复，时钟偏差持续 | 重新对齐后回声能量降低 11.8 dB |
 
-另通过 Windows 的 Steam Streaming Speakers 虚拟播放端点连续播放两段信号，用 WASAPI 采集真实回环。模拟手机回传延迟 200 ms，两轮均包含 200 ms 和 280 ms 的停顿，停顿期间到达的延迟句尾在两轮中分别衰减 40.5 dB 和 40.8 dB。停止播放后近端逐样本直通，再次播放时处理自动恢复。
+此前在 C++ 参考采集实现上，通过 Windows 的 Steam Streaming Speakers 虚拟播放端点连续播放两段信号，用 WASAPI 采集真实回环。模拟手机回传延迟 200 ms，两轮均包含 200 ms 和 280 ms 的停顿，停顿期间到达的延迟句尾在两轮中分别衰减 40.5 dB 和 40.8 dB。停止播放后近端逐样本直通，再次播放时处理自动恢复。
 
 电脑端以 48 kHz 单声道、每帧 10 ms 运行 nnnoiseless 0.5.2 内置模型，权重源自 Xiph RNNoise v0.1。处理后混入 20% 与模型输出对齐的原信号，以保留较轻的语音。网络不依赖 GPU 或在线服务。[模型原始权重](https://github.com/xiph/rnnoise/blob/v0.1/src/rnn_data.c)
 
@@ -78,14 +78,13 @@ Windows x64 的 Release 测试用独立生成的两个声音代表音响和用�
 .\scripts\build-windows-desktop.ps1
 cargo test --locked --manifest-path windows-virtual-mic/Cargo.toml
 python scripts/test-speaker-echo.py desktop/build/windows/x64/runner/Release --speaker "Steam Streaming Speakers"
+python scripts/test-speaker-echo.py desktop/build/windows/x64/runner/Release --speaker "Steam Streaming Speakers" --pauses
 ```
 
-要复现五路径回声、双讲和时钟偏差的滤波器指标，可在可调用 CMake 的开发者 PowerShell 中执行下列命令。先运行上面的 Windows 构建脚本生成并配置构建目录。
+对相同输入逐帧回放，Rust 对齐实现及静态 SpeexDSP 1.2.1 内核与原 C++ 实现的 4,330 帧处理状态和 2,078,400 个输出样点完全一致。复现合成回声、双讲和时钟偏差的指标：
 
 ```powershell
-cmake -S windows-aec -B windows-aec/out/build -DBUILD_TESTING=ON
-cmake --build windows-aec/out/build --config Release --target echo-filter-test lyaudio_aec
-ctest --test-dir windows-aec/out/build -C Release -R "echo-filter|aec-reference" -V
+cargo test --release --locked --manifest-path windows-virtual-mic/Cargo.toml --bin LyAudioMic echo_filter::tests -- --nocapture
 ```
 
 AI 测试使用 NumPy、SciPy 和 Windows 离线语音。可分别运行独立降噪和双人讲话用例。
@@ -95,6 +94,6 @@ python scripts/test_ai_denoise.py desktop/build/windows/x64/runner/Release/LyAud
 python scripts/test-speaker-echo.py desktop/build/windows/x64/runner/Release --speaker "Steam Streaming Speakers" --speech-with-ai --sample-dir desktop/build/ai-speech-comparison
 ```
 
-设备回环测试脚本需要 NumPy、sounddevice 和一个明确指定的测试播放端点。它将合成参考播放到该端点，再模拟手机发送含延迟直达声、反射声和独立近端声的 PCM，通过已打包的接收器比较开关前后的输出。测试不会挂载 USB 设备，也不采集真实麦克风。
+设备回环测试脚本需要 NumPy、sounddevice 和一个明确指定的测试播放端点。它将合成参考播放到该端点，再模拟手机发送含延迟直达声、反射声和独立近端声的 PCM，通过已打包的接收器比较开关前后的输出。暂停用例（`--pauses`）在同一手机会话中播放两轮信号，经 TCP 输入模拟回声，从本机 USB/IP 读回处理后的样本。每轮检查 200 ms、280 ms 短暂停顿中的延迟回声，将播放流关闭 1.6 秒以检查近端原声逐样点直通，然后验证下一轮的回声消除恢复。脚本使用免驱动诊断模式。
 
 参考文档：[WASAPI 回环录音](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) · [SpeexDSP 回声消除](https://www.speex.org/docs/manual/speex-manual/node7.html#SECTION00740000000000000000)。
