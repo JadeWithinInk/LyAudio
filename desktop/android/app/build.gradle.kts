@@ -1,6 +1,6 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
+    alias(libs.plugins.kotlin.android)
     id("dev.flutter.flutter-gradle-plugin")
 }
 
@@ -8,6 +8,8 @@ android {
     namespace = "io.github.liangyur.lyaudio"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
+
+    sourceSets.getByName("test").java.srcDir("../protocol-tests/src/test/kotlin")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -40,6 +42,6 @@ flutter {
 }
 
 dependencies {
-    implementation("com.google.protobuf:protobuf-javalite:4.29.3")
-    testImplementation("junit:junit:4.13.2")
+    implementation(libs.protobuf.javalite)
+    testImplementation(libs.junit)
 }

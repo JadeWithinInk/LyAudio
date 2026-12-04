@@ -64,4 +64,9 @@ jobs:
           problem-matcher: true
       - name: Test Android audio protocol and discovery
         working-directory: desktop/android
+        if: ${{ hashFiles('desktop/android/app/src/test*/**') == '' }}
+        run: ./gradlew --project-dir protocol-tests test
+      - name: Test Android app and protocol together
+        if: ${{ hashFiles('desktop/android/app/src/test*/**') != '' }}
+        working-directory: desktop/android
         run: ./gradlew :app:testDebugUnitTest
