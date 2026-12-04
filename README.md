@@ -11,7 +11,7 @@ LyAudio 通过局域网连接 Android 手机与 Windows。Android 和 Windows �
 .\desktop\build\windows\x64\runner\Release\LyAudio.exe
 ```
 
-构建目录内含 Flutter 运行库、`LyAudioMic.exe`、`lyaudio_aec.dll` 和 `as-cmd.exe`。移动程序时请保留整个目录。使用手机麦克风需要先安装[已签名的 usbip-win2 0.9.8.1](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1)。
+构建目录内含 Flutter 运行库、`LyAudioMic.exe`、`LyAudioSender.exe` 和 `lyaudio_aec.dll`。移动程序时请保留整个目录。使用手机麦克风需要先安装[已签名的 usbip-win2 0.9.8.1](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1)。
 
 - **手机麦克风**　打开 Windows 端并启动接收，在自动选中该电脑的 LyAudio 安卓端打开「手机麦克风」并点「开始发送」。连接后可以在桌面查看输入电平，在 Windows 或通话软件中选择 **LyAudio Microphone**。
 - **电脑声音**　选择系统默认输出或指定扬声器，启动发送。在手机端选中该电脑，打开「电脑声音」并点「开始收听」。
@@ -21,7 +21,7 @@ LyAudio 通过局域网连接 Android 手机与 Windows。Android 和 Windows �
 
 ## Android 手机端
 
-在同一局域网内打开 Windows 和 Android 的 LyAudio。打开 Windows 端后，它会自动选择局域网网卡。手机会自动搜索并选中唯一发现的电脑；找到多台时优先使用上次选过的电脑，也可点列表切换。手机麦克风与电脑声音都使用这个目标。局域网发现使用 UDP 65527，兼容旧版声音发送端的发现使用 UDP 65528。若路由器隔离设备或防火墙拦截广播，可以手动填写 Windows 显示的 IPv4 地址。手机首次发送麦克风时需要授予录音权限。Android 通过前台服务管理活动连接，一次运行一个方向，可在应用内停止或切换。
+在同一局域网内打开 Windows 和 Android 的 LyAudio。打开 Windows 端后，它会自动选择局域网网卡。手机会自动搜索并选中唯一发现的电脑；找到多台时优先使用上次选过的电脑，也可点列表切换。手机麦克风与电脑声音都使用这个目标。局域网发现使用 UDP 65527。若路由器隔离设备或防火墙拦截广播，可以手动填写 Windows 显示的 IPv4 地址。手机首次发送麦克风时需要授予录音权限。Android 通过前台服务管理活动连接，一次运行一个方向，可在应用内停止或切换。
 
 在配置了 Android SDK 的 Flutter 开发环境中运行以下命令。APK 输出到 `desktop/build/app/outputs/flutter-apk/app-release.apk`，当前使用开发签名，供本地安装测试。
 

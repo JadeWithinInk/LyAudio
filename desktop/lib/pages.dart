@@ -615,7 +615,7 @@ class SettingsPage extends StatelessWidget {
               onChanged: (s) => update(() => value = s),
               decoration: InputDecoration(
                 labelText: 'TCP / UDP',
-                helperText: '范围 1–65535，65527–65529 已保留。',
+                helperText: '范围 1–65535，65527、65529 已保留。',
                 errorText: valid ? null : '请输入可用端口。',
               ),
             ),

@@ -394,8 +394,6 @@ void main() {
     await model.initialize();
     await model.start(RouteKind.microphone);
     final child = runtime.processes[RouteKind.microphone]!;
-    child.event({'event': 'listening', 'address': '127.0.0.1:65529'});
-    await settle();
     expect(model.mic.phase, Phase.starting);
     child.event({'event': 'ready', 'device': 'LyAudio Microphone', 'port': 3});
     child.event({'event': 'level', 'peak': 0.8});
@@ -476,6 +474,10 @@ void main() {
     expect(b.port, 60000);
     b.configure(serverPort: 65529);
     expect(b.port, 60000);
+    b.configure(serverPort: 65527);
+    expect(b.port, 60000);
+    b.configure(serverPort: 65528);
+    expect(b.port, 65528);
   });
   testWidgets(
     'LAN picker aligns to its field and distinguishes automatic and manual',

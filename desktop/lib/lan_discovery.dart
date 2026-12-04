@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+bool isPlaybackPort(int port) =>
+    port > 0 && port <= 65535 && port != 65527 && port != 65529;
+
 class LanDiscoveryResponder {
   LanDiscoveryResponder({this.discoveryPort = 65527});
 
@@ -35,7 +38,9 @@ class LanDiscoveryResponder {
       );
     }
     RangeError.checkValueInInterval(prefixLength, 1, 32, 'prefixLength');
-    RangeError.checkValueInInterval(playbackPort, 1, 65535, 'playbackPort');
+    if (!isPlaybackPort(playbackPort)) {
+      throw ArgumentError.value(playbackPort, 'playbackPort');
+    }
 
     final generation = ++_generation;
     _prefixLength = prefixLength;

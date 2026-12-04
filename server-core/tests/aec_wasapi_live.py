@@ -84,10 +84,11 @@ def play_and_measure(library, handle, device, seed):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary_directory", type=Path)
-    parser.add_argument("endpoint_id", help="WASAPI render endpoint ID from as-cmd.exe devices")
+    parser.add_argument("endpoint_id", help="WASAPI render endpoint ID from the devices command")
     args = parser.parse_args()
     directory = args.binary_directory.resolve()
-    endpoints = json.loads(subprocess.check_output([str(directory / "as-cmd.exe"), "devices"]))
+    engine = directory / "LyAudioMic.exe"
+    endpoints = json.loads(subprocess.check_output([str(engine), "devices"]))
     selected = next(endpoint for endpoint in endpoints if endpoint["id"] == args.endpoint_id)
     matches = [i for i, info in enumerate(sd.query_devices()) if info["name"] == selected["name"]
                and info["max_output_channels"] >= 2 and sd.query_hostapis(info["hostapi"])["name"] == "Windows WASAPI"]

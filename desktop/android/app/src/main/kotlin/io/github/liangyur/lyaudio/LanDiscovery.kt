@@ -32,37 +32,21 @@ internal data class LanSubnet(val local: Inet4Address, val prefix: Int) {
     }
 }
 
-internal data class DiscoveredPc(val host: String, val port: Int, val modern: Boolean)
+internal data class DiscoveredPc(val host: String, val port: Int)
 
 internal object DiscoveryWire {
-    val queries = listOf(65527 to "LYFIND01".toByteArray(Charsets.US_ASCII),
-        65528 to "ASDISC01".toByteArray(Charsets.US_ASCII))
+    const val PORT = 65527
+    val query = "LYFIND01".toByteArray(Charsets.US_ASCII)
 
     fun reply(subnet: LanSubnet, packet: DatagramPacket): DiscoveredPc? {
-        if (!subnet.accepts(packet.address) || packet.length !in 8..14) return null
+        if (!subnet.accepts(packet.address) || packet.length !in 10..14) return null
         val text = String(packet.data, packet.offset, packet.length, Charsets.US_ASCII)
-        val modern = text.startsWith("LYHERE01:")
-        val port = when {
-            modern -> {
-                val value = text.substring(9)
-                if (value.isEmpty() || !value.all { it in '0'..'9' }) return null
-                value.toIntOrNull() ?: return null
-            }
-            text == "ASHERE01" -> packet.port
-            else -> return null
-        }
-        if (port !in 1..65535 || port in 65528..65529 || (modern && port == 65527)) return null
-        return DiscoveredPc(packet.address.hostAddress ?: return null, port, modern)
-    }
-
-    fun <T> merge(responses: List<Pair<DiscoveredPc, T>>): List<Pair<DiscoveredPc, T>> {
-        val hosts = linkedMapOf<String, Pair<DiscoveredPc, T>>()
-        for (entry in responses) {
-            val host = entry.first
-            val previous = hosts[host.host]
-            if (previous == null || (host.modern && !previous.first.modern)) hosts[host.host] = entry
-        }
-        return hosts.values.toList()
+        if (!text.startsWith("LYHERE01:")) return null
+        val value = text.substring(9)
+        if (!value.all { it in '0'..'9' }) return null
+        val port = value.toInt()
+        if (port !in 1..65535 || port == PORT || port == 65529) return null
+        return DiscoveredPc(packet.address.hostAddress ?: return null, port)
     }
 }
 
@@ -110,7 +94,7 @@ internal object LanDiscovery {
             workers.shutdownNow()
         }
         if (replies.none { it.isSuccess }) throw IOException("无法在局域网接口上搜索电脑", replies.first().exceptionOrNull())
-        val pcs = DiscoveryWire.merge(replies.flatMap { it.getOrNull().orEmpty() })
+        val pcs = replies.flatMap { it.getOrNull().orEmpty() }.distinctBy { it.first.host }
         discovered = pcs.associate { (pc, network) -> pc.host to network }
         return pcs.map { (pc, _) -> mapOf("host" to pc.host, "port" to pc.port, "name" to pc.host) }
     }
@@ -124,16 +108,10 @@ internal object LanDiscovery {
             socket.bind(InetSocketAddress(path.subnet.local, 0))
             val bytes = ByteArray(15)
             val packet = DatagramPacket(bytes, bytes.size)
+            val query = DiscoveryWire.query
+            val request = DatagramPacket(query, query.size, destination, DiscoveryWire.PORT)
             repeat(2) {
-                var sent = false
-                var failure: IOException? = null
-                for ((port, query) in DiscoveryWire.queries) {
-                    try {
-                        socket.send(DatagramPacket(query, query.size, destination, port))
-                        sent = true
-                    } catch (e: IOException) { failure = e }
-                }
-                if (!sent) throw failure ?: IOException("无法发送 UDP 发现请求")
+                socket.send(request)
                 val deadline = System.nanoTime() + 650_000_000L
                 while (true) {
                     val remaining = deadline - System.nanoTime()

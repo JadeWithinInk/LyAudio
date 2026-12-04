@@ -1,12 +1,12 @@
 [CmdletBinding()]
 param(
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\server-core\out\sender'),
-    [string]$BuildDirectory = (Join-Path $PSScriptRoot '..\server-core\out\windows-build'),
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\windows-aec\out\bundle'),
+    [string]$BuildDirectory = (Join-Path $PSScriptRoot '..\windows-aec\out\build'),
     [string]$VcpkgRoot = $env:VCPKG_ROOT
 )
 
 $ErrorActionPreference = 'Stop'
-$source = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\server-core')).Path
+$source = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\windows-aec')).Path
 $build = [IO.Path]::GetFullPath($BuildDirectory)
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 
@@ -28,28 +28,20 @@ $generator = switch (([version]$vs.installationVersion).Major) {
 }
 $cmake = Join-Path $vs.installationPath 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
 if (!(Test-Path -LiteralPath $cmake)) { $cmake = (Get-Command cmake.exe -ErrorAction Stop).Source }
-$dependencies = Join-Path (Split-Path -Parent $build) 'dependencies'
+$dependencies = Join-Path $build 'dependencies'
 & $cmake -S $source -B $build -G $generator -A x64 "-DCMAKE_GENERATOR_INSTANCE=$($vs.installationPath)" `
     "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DVCPKG_INSTALLED_DIR=$dependencies" `
     -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DVCPKG_HOST_TRIPLET=x64-windows-static-md `
     -DBUILD_TESTING=OFF
-if ($LASTEXITCODE) { throw "Sender configuration failed ($LASTEXITCODE)." }
-& $cmake --build $build --config Release --target server-cmd lyaudio_aec --parallel
-if ($LASTEXITCODE) { throw "Sender build failed ($LASTEXITCODE)." }
+if ($LASTEXITCODE) { throw "AEC configuration failed ($LASTEXITCODE)." }
+& $cmake --build $build --config Release --target lyaudio_aec --parallel
+if ($LASTEXITCODE) { throw "AEC build failed ($LASTEXITCODE)." }
 
 [IO.Directory]::CreateDirectory($output) | Out-Null
-Copy-Item -LiteralPath (Join-Path $build 'Release\as-cmd.exe') -Destination (Join-Path $output 'as-cmd.exe') -Force
 Copy-Item -LiteralPath (Join-Path $build 'Release/lyaudio_aec.dll') -Destination (Join-Path $output 'lyaudio_aec.dll') -Force
 $aecLicenses = Join-Path $output 'licenses/lyaudio_aec'
 [IO.Directory]::CreateDirectory($aecLicenses) | Out-Null
 foreach ($package in 'speexdsp','wil') {
     Copy-Item -LiteralPath (Join-Path $dependencies "x64-windows-static-md/share/$package/copyright") -Destination (Join-Path $aecLicenses "$package.txt") -Force
 }
-$licenses = Join-Path $output 'licenses/as-cmd'
-[IO.Directory]::CreateDirectory($licenses) | Out-Null
-Copy-Item -LiteralPath (Join-Path $source '../LICENSE') -Destination (Join-Path $licenses 'audio-share.txt') -Force
-foreach ($package in 'asio','cxxopts','nlohmann-json','protobuf','abseil','utf8-range','fmt','spdlog','wil') {
-    $notice = Join-Path $dependencies "x64-windows-static-md/share/$package/copyright"
-    Copy-Item -LiteralPath $notice -Destination (Join-Path $licenses "$package.txt") -Force
-}
-Write-Output (Join-Path $output 'as-cmd.exe')
+Write-Output (Join-Path $output 'lyaudio_aec.dll')

@@ -26,26 +26,15 @@ class DiscoveryTest {
         assertTrue(pointToPoint.accepts(InetAddress.getByName("10.20.0.3")))
     }
 
-    @Test fun queriesAndReplyFormatsKeepTheirOwnPorts() {
-        assertEquals(listOf(65527 to "LYFIND01", 65528 to "ASDISC01"),
-            DiscoveryWire.queries.map { (port, bytes) -> port to String(bytes, Charsets.US_ASCII) })
-        assertEquals(DiscoveredPc("192.168.8.224", 30000, true), reply("LYHERE01:30000"))
-        assertEquals(DiscoveredPc("192.168.8.224", 53123, false), reply("ASHERE01"))
-        assertNull(reply("ASHERE01", port = 65529))
+    @Test fun usesLyAudioDiscoveryPortAndAdvertisedPlaybackPort() {
+        assertEquals(65527, DiscoveryWire.PORT)
+        assertEquals("LYFIND01", String(DiscoveryWire.query, Charsets.US_ASCII))
+        assertEquals(DiscoveredPc("192.168.8.224", 30000), reply("LYHERE01:30000"))
+        assertEquals(DiscoveredPc("192.168.8.224", 65528), reply("LYHERE01:65528"))
         for (bad in listOf("LYHERE01", "LYHERE01:", "LYHERE01:0", "LYHERE01:65536", "LYHERE01:65527",
-            "LYHERE01:65528", "LYHERE01:65529", "LYHERE01:+123", "LYHERE01: 80", "LYHERE01:80\n",
-            "ASHERE01:", "LYFIND01", "LYHERE01:123456789")) {
+            "LYHERE01:65529", "LYHERE01:+123", "LYHERE01: 80", "LYHERE01:80\n",
+            "LYFIND01", "LYHERE01:123456789")) {
             assertNull(bad, reply(bad))
         }
-    }
-
-    @Test fun deduplicatesRepliesAcrossSocketsAndPrefersModernAdvertisedPort() {
-        val old = reply("ASHERE01")!!
-        val modern = reply("LYHERE01:41000")!!
-        val second = reply("ASHERE01", "192.168.9.105", 65530)!!
-        val expected = listOf(modern to "wifi", second to "ethernet")
-        assertEquals(expected, DiscoveryWire.merge(listOf(old to "ethernet", modern to "wifi",
-            modern to "ethernet", second to "ethernet", old to "wifi")))
-        assertEquals(expected, DiscoveryWire.merge(listOf(modern to "wifi", old to "ethernet", second to "ethernet")))
     }
 }

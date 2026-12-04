@@ -24,7 +24,10 @@ if ($LASTEXITCODE) { throw "Cargo metadata failed ($LASTEXITCODE)." }
 $cargoInfo = $metadata | ConvertFrom-Json
 $target = $cargoInfo.target_directory
 Copy-Item -LiteralPath (Join-Path $target 'release\LyAudioMic.exe') -Destination $bundle -Force
-& (Join-Path $PSScriptRoot 'build-windows-sender.ps1') -OutputDirectory $bundle
+Copy-Item -LiteralPath (Join-Path $target 'release\LyAudioSender.exe') -Destination $bundle -Force
+& (Join-Path $PSScriptRoot 'build-windows-aec.ps1') -OutputDirectory $bundle
+$oldSender = Join-Path $bundle 'as-cmd.exe'
+if (Test-Path -LiteralPath $oldSender) { Remove-Item -LiteralPath $oldSender -Force }
 $licenses = Join-Path $bundle 'licenses'
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $licenses 'LyAudio.txt') -Force
 foreach ($crate in $cargoInfo.packages) {

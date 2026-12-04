@@ -18,7 +18,7 @@
                                                    通话或录音软件
 ```
 
-在 Windows 接收端处理，可以直接取得正在外放的数字参考，同时兼容原有 Android 麦克风协议。手机自带的通话回声消除通常以手机自己的播放路径为参考。此场景的播放源位于电脑，桌面接收端可以在同一个进程中比较参考和手机回传，省去将参考再发送给手机的传输与同步。
+Windows 接收端可以直接取得正在外放的数字参考。手机自带的通话回声消除通常以手机自己的播放路径为参考。此场景的播放源位于电脑，桌面接收端可以在同一个进程中比较参考和手机回传，省去将参考再发送给手机的传输与同步。
 
 ## 分帧、会话与故障
 
@@ -83,9 +83,9 @@ python scripts/test-speaker-echo.py desktop/build/windows/x64/runner/Release --s
 要复现五路径回声、双讲和时钟偏差的滤波器指标，可在可调用 CMake 的开发者 PowerShell 中执行下列命令。先运行上面的 Windows 构建脚本生成并配置构建目录。
 
 ```powershell
-cmake -S server-core -B server-core/out/windows-build -DBUILD_TESTING=ON
-cmake --build server-core/out/windows-build --config Release --target echo-filter-test lyaudio_aec
-ctest --test-dir server-core/out/windows-build -C Release -R "echo-filter|aec-reference" -V
+cmake -S windows-aec -B windows-aec/out/build -DBUILD_TESTING=ON
+cmake --build windows-aec/out/build --config Release --target echo-filter-test lyaudio_aec
+ctest --test-dir windows-aec/out/build -C Release -R "echo-filter|aec-reference" -V
 ```
 
 AI 测试使用 NumPy、SciPy 和 Windows 离线语音。可分别运行独立降噪和双人讲话用例。

@@ -1,5 +1,4 @@
-mod devices;
-mod events;
+use lyaudio_virtual_mic::{devices, events};
 mod echo;
 mod phone;
 mod processing;
