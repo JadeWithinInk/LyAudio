@@ -8,6 +8,11 @@ pluginManagement {
             flutterSdkPath
         }
 
+    val kotlinPluginVersion = providers.gradleProperty("kotlinPluginVersion").get()
+    plugins {
+        id("org.jetbrains.kotlin.android") version kotlinPluginVersion
+    }
+
     includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
 
     repositories {
@@ -20,6 +25,7 @@ pluginManagement {
 plugins {
     id("dev.flutter.flutter-plugin-loader") version "1.0.0"
     id("com.android.application") version "8.11.1" apply false
+    id("org.jetbrains.kotlin.android") apply false
 }
 
 include(":app")
