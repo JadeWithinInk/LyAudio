@@ -1,0 +1,11 @@
+SpeexDSP 1.2.1
+https://downloads.xiph.org/releases/speex/speexdsp-1.2.1.tar.gz
+
+This directory contains the unmodified MDF echo canceller and its floating-point
+SmallFT backend from the above release (SHA-512
+41b5f37b48db5cb8c5a0f6437a4a8266d2627a5b7c1088de8549fe0bf0bb3105b7df8024fe207eef194096e0726ea73e2b53e0a4293d8db8e133baa0f8a3bad3).
+speexdsp_config_types.h is the stdint.h configuration of the upstream template.
+
+See COPYING for the BSD license and copyright notices.
+The SmallFT implementation is copyright 1994–2001 by the Xiphophorus Company.
+speexdsp_types.h is copyright 1994–2002 by the Xiph.Org Foundation.

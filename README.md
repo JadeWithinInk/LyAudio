@@ -4,14 +4,14 @@ LyAudio 通过局域网连接 Android 手机与 Windows。Android 和 Windows �
 
 ## Windows 桌面端
 
-在 Windows x64 上准备 Flutter 3.47.8、Visual Studio C++ 桌面开发工具（含 CMake）、Rust 1.88 或更高版本，以及 vcpkg。设置 `VCPKG_ROOT` 指向 vcpkg 目录后，在仓库根目录运行：
+在 Windows x64 上准备 Flutter 3.47.8、Visual Studio C++ 桌面开发工具（含 CMake）和 Rust 1.88 或更高版本。在仓库根目录运行：
 
 ```powershell
 .\scripts\build-windows-desktop.ps1
 .\desktop\build\windows\x64\runner\Release\LyAudio.exe
 ```
 
-构建目录内含 Flutter 运行库、`LyAudioMic.exe`、`LyAudioSender.exe` 和 `lyaudio_aec.dll`。移动程序时请保留整个目录。使用手机麦克风需要先安装[已签名的 usbip-win2 0.9.8.1](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1)。
+构建目录内含 Flutter 运行库、`LyAudioMic.exe` 和 `LyAudioSender.exe`（回声消除内置于麦克风程序）。移动程序时请保留整个目录。使用手机麦克风需要先安装[已签名的 usbip-win2 0.9.8.1](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1)。
 
 - **手机麦克风**　打开 Windows 端并启动接收，在自动选中该电脑的 LyAudio 安卓端打开「手机麦克风」并点「开始发送」。连接后可以在桌面查看输入电平，在 Windows 或通话软件中选择 **LyAudio Microphone**。
 - **电脑声音**　选择系统默认输出或指定扬声器，启动发送。在手机端选中该电脑，打开「电脑声音」并点「开始收听」。

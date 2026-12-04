@@ -25,7 +25,7 @@ Windows 接收端可以直接取得正在外放的数字参考。手机自带的
 - 手机仍以 48 kHz、单声道、16 位小端 PCM 发送。接收端跨 TCP 分片拼出 480 个样本，再交给滤波器。这样每帧为 10 ms，分帧额外等待最多约一帧。
 - Rust 接收器与电脑声音发送器共用 WASAPI 回环采集。接收器请求 48 kHz、单声道、16 位 PCM 作为回声参考，发送器按播放设备的混音格式取样。参考处理和采集绑定手机会话，手机断开后释放设备与滤波状态。播放短暂停顿时，继续推进零样本并最多保留约 900 ms 的参考历史，让仍在回传的句尾和反射声完成处理。参考信号只在电脑内存中处理。
 - 从最近约 720 ms 的播放参考中搜索与手机录音匹配的片段。取得稳定匹配后，用亚采样插值跟踪两台设备的时钟偏差，再由 SpeexDSP 的 120 ms 自适应滤波器估计音响直达声和房间反射。等待匹配和设备不可用时传送原声。独立的近端语音无需等待音响发声。
-- 界面区分等待参考、正在处理和旁路。加载模块失败时原声仍可用。输入电平取自送入虚拟麦克风的处理后 PCM。
+- 界面区分等待参考、正在处理和旁路。参考设备不可用时传递原声，并定期重新打开设备。输入电平取自送入虚拟麦克风的处理后 PCM。
 
 ## 适用边界
 
@@ -81,12 +81,10 @@ python scripts/test-speaker-echo.py desktop/build/windows/x64/runner/Release --s
 python scripts/test-speaker-echo.py desktop/build/windows/x64/runner/Release --speaker "Steam Streaming Speakers" --pauses
 ```
 
-要复现五路径回声、双讲和时钟偏差的滤波器指标，可在可调用 CMake 的开发者 PowerShell 中执行下列命令。先运行上面的 Windows 构建脚本生成并配置构建目录。
+对相同输入逐帧回放，Rust 对齐实现及静态 SpeexDSP 1.2.1 内核与原 C++ 实现的 4,330 帧处理状态和 2,078,400 个输出样点完全一致。复现合成回声、双讲和时钟偏差的指标：
 
 ```powershell
-cmake -S windows-aec -B windows-aec/out/build -DBUILD_TESTING=ON
-cmake --build windows-aec/out/build --config Release --target echo-filter-test lyaudio_aec
-ctest --test-dir windows-aec/out/build -C Release -R "echo-filter|aec-reference" -V
+cargo test --release --locked --manifest-path windows-virtual-mic/Cargo.toml --bin LyAudioMic echo_filter::tests -- --nocapture
 ```
 
 AI 测试使用 NumPy、SciPy 和 Windows 离线语音。可分别运行独立降噪和双人讲话用例。

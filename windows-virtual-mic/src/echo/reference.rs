@@ -1,5 +1,5 @@
 use super::Status;
-use crate::{native_filter::NativeFilter, processing::SAMPLES};
+use crate::{echo_filter::EchoFilter, processing::SAMPLES};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -19,7 +19,7 @@ trait Filter {
     fn reset(&mut self);
 }
 
-impl Filter for NativeFilter {
+impl Filter for EchoFilter {
     fn push_reference(&mut self, samples: &[i16]) {
         self.push_reference(samples);
     }
@@ -120,7 +120,7 @@ impl<F: Filter> ReferenceState<F> {
 }
 
 pub(super) struct ReferenceCapture {
-    state: Arc<Mutex<ReferenceState<NativeFilter>>>,
+    state: Arc<Mutex<ReferenceState<EchoFilter>>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
@@ -128,7 +128,7 @@ pub(super) struct ReferenceCapture {
 impl ReferenceCapture {
     #[cfg(windows)]
     pub(super) fn open(endpoint: &str) -> Result<Self, String> {
-        let state = Arc::new(Mutex::new(ReferenceState::new(NativeFilter::new()?)));
+        let state = Arc::new(Mutex::new(ReferenceState::new(EchoFilter::new()?)));
         let stop = Arc::new(AtomicBool::new(false));
         let worker = thread::Builder::new()
             .name("aec-reference".into())
@@ -167,7 +167,7 @@ impl ReferenceCapture {
 #[cfg(windows)]
 fn stream(
     endpoint: &str,
-    state: &Mutex<ReferenceState<NativeFilter>>,
+    state: &Mutex<ReferenceState<EchoFilter>>,
     stop: &AtomicBool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use lyaudio_virtual_mic::wasapi::{Capture, CaptureFormat};
