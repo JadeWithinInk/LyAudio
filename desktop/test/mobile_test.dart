@@ -163,43 +163,82 @@ void main() {
     },
   );
 
-  testWidgets('phone discovery, start and switch work on a compact screen', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 800);
-    addTearDown(tester.view.reset);
-    final h = TestMobileHost()
-      ..discovery.add({'host': '192.168.1.9', 'port': 64500});
-    final d = PhoneDesk(h);
-    await tester.pumpWidget(PhoneApp(desk: d));
-    await tester.pumpAndSettle();
-    expect(find.text('192.168.1.9'), findsOneWidget);
-    expect(h.lastStart, isNull);
-    await tester.tap(find.text('开始发送'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(h.lastStart!['port'], 65529);
-    expect(find.text('连接中'), findsOneWidget);
-    h.update('active');
-    await tester.pumpAndSettle();
-    await tester.tap(find.byType(NavigationDestination).at(1));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('切换为收听电脑'));
-    await tester.pumpAndSettle();
-    expect(h.lastStart, {
-      'route': 'computer',
-      'host': '192.168.1.9',
-      'port': 64500,
-    });
-    await tester.tap(find.byType(NavigationDestination).at(2));
-    await tester.pumpAndSettle();
-    expect(find.text('局域网连接'), findsOneWidget);
-    expect(find.text('64500'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
-    await h.emitter.close();
-  });
+  testWidgets(
+    'phone controls stay above navigation while starting, switching and stopping',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 800);
+      addTearDown(tester.view.reset);
+      final h = TestMobileHost()
+        ..discovery.add({'host': '192.168.1.9', 'port': 64500});
+      final d = PhoneDesk(h);
+      await tester.pumpWidget(PhoneApp(desk: d));
+      await tester.pumpAndSettle();
+
+      Rect primaryAction(String label) {
+        final action = find.ancestor(
+          of: find.text(label),
+          matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+        );
+        expect(action, findsOneWidget);
+        expect(
+          find.ancestor(of: action, matching: find.byType(ListView)),
+          findsNothing,
+        );
+        final bounds = tester.getRect(action);
+        final navigation = tester.getRect(find.byType(NavigationBar));
+        expect(bounds.height, greaterThanOrEqualTo(56));
+        expect(bounds.width, greaterThanOrEqualTo(navigation.width - 40));
+        expect(navigation.top - bounds.bottom, inInclusiveRange(0, 24));
+        return bounds;
+      }
+
+      expect(find.text('192.168.1.9'), findsOneWidget);
+      expect(find.text('输入电平'), findsNothing);
+      expect(h.lastStart, isNull);
+      final start = primaryAction('开始发送');
+      await tester.tap(find.text('开始发送'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(h.lastStart!['port'], 65529);
+      expect(find.text('连接中'), findsOneWidget);
+      h.update('active');
+      h.emitter.add({'event': 'level', 'route': 'microphone', 'peak': 0.25});
+      await tester.pumpAndSettle();
+      expect(primaryAction('停止发送'), start);
+      expect(find.text('输入电平'), findsOneWidget);
+      expect(find.text('-12.0 dBFS'), findsOneWidget);
+      await tester.tap(find.byType(NavigationDestination).at(1));
+      await tester.pumpAndSettle();
+      expect(find.text('播放电平'), findsNothing);
+      expect(primaryAction('切换为收听电脑'), start);
+      await tester.tap(find.text('切换为收听电脑'));
+      await tester.pumpAndSettle();
+      expect(h.lastStart, {
+        'route': 'computer',
+        'host': '192.168.1.9',
+        'port': 64500,
+      });
+      h.update('active');
+      h.emitter.add({'event': 'level', 'route': 'computer', 'peak': 0.125});
+      await tester.pumpAndSettle();
+      expect(primaryAction('停止收听'), start);
+      expect(find.text('播放电平'), findsOneWidget);
+      expect(find.text('-18.1 dBFS'), findsOneWidget);
+      await tester.tap(find.text('停止收听'));
+      await tester.pumpAndSettle();
+      expect(h.calls, contains('stop'));
+      expect(primaryAction('开始收听'), start);
+      expect(find.text('播放电平'), findsNothing);
+      await tester.tap(find.byType(NavigationDestination).at(2));
+      await tester.pumpAndSettle();
+      expect(find.text('局域网连接'), findsOneWidget);
+      expect(find.text('64500'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await h.emitter.close();
+    },
+  );
 
   test('multiple computers use the previous host and advertised port, other networks require a choice', () async {
     final h = TestMobileHost()
@@ -341,6 +380,16 @@ void main() {
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(d.address, 'my-pc.local');
+      await tester.tap(find.text('my-pc.local'));
+      await tester.pumpAndSettle();
+      final discovered = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('192.168.0.5'),
+      );
+      await tester.tap(discovered);
+      await tester.pumpAndSettle();
+      expect(d.address, '192.168.0.5');
+      expect(d.port, 64001);
       expect(h.lastStart, isNull);
       await tester.pumpWidget(const SizedBox());
       await h.emitter.close();
