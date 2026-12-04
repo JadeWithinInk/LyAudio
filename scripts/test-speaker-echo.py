@@ -144,17 +144,12 @@ def collect(bundle, device, flags, segments):
         with ThreadPoolExecutor(max_workers=1) as pool:
             reading = pool.submit(drain)
             sent = 0
-            blocks = 0
             for stereo, mic in segments:
                 for i in playback_ticks(device, stereo, len(mic)):
                     phone.sendall(mic[i:i + FRAME].tobytes())
                     sent += FRAME
-                    # Keep two frames queued while playback starts, stops or changes streams.
-                    if sent >= (blocks + 1) * BLOCK + 2 * FRAME:
+                    if sent % BLOCK == 0:
                         readable.put(None)
-                        blocks += 1
-            for _ in range(blocks, total // BLOCK):
-                readable.put(None)
             return reading.result(timeout=5)
 
 

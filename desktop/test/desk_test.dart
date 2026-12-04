@@ -599,14 +599,10 @@ void main() {
       await tester.tap(find.text('开始发送'));
       await tester.pumpAndSettle();
       final sender = runtime.processes[RouteKind.computer]!;
-      sender.event({'event': 'listening'});
+      sender.event({'event': 'ready'});
       await tester.pumpAndSettle();
       expect(find.text('等待连接'), findsOneWidget);
-      sender.event({
-        'event': 'connected',
-        'address': '192.168.1.20',
-        'port': 11000,
-      });
+      sender.event({'event': 'connected', 'peer': '192.168.1.20:11000'});
       await tester.pumpAndSettle();
       expect(find.text('已连接'), findsOneWidget);
       final picker = find.byType(PopupMenuButton<String>);
