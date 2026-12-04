@@ -1,21 +1,9 @@
 name: LyAudio Windows and Android
 
 on:
-  pull_request:
-    paths:
-      - desktop/**
-      - windows-virtual-mic/**
-      - protos/**
-      - LICENSE
-      - scripts/build-windows-*.ps1
-      - .github/workflows/release.yml
   push:
     tags: ['lyaudio-v*']
   workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
