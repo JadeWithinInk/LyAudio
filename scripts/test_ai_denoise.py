@@ -54,19 +54,18 @@ def read_usb_block(usb, seq, frames=BLOCK):
 
 @contextmanager
 def receiver(exe, flags=()):
-    args = [str(Path(exe).resolve()), "phone", "--bind", "127.0.0.1:0", "--stop-on-stdin-close", *flags]
+    args = [str(Path(exe).resolve()), "start", "--no-attach", "--bind", "127.0.0.1:0",
+            "--events-json", "--stop-on-stdin-close", *flags]
     with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         ports = {}
         ready = threading.Event()
 
         def read_addresses():
             for line in proc.stdout:
-                parts = line.decode("utf-8", errors="replace").split()
-                if parts[:2] == ["phone", "input"]:
-                    ports["phone"] = int(parts[2].split(":")[-1])
-                elif parts[:1] == ["USB/IP"]:
-                    ports["usb"] = int(parts[1].split(":")[-1])
-                if "phone" in ports and "usb" in ports:
+                event = json.loads(line)
+                if event["event"] == "ready":
+                    ports["phone"] = int(event["address"].rsplit(":", 1)[1])
+                    ports["usb"] = event["usbPort"]
                     ready.set()
             ready.set()
 

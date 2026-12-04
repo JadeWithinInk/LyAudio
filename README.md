@@ -59,13 +59,13 @@ cargo build --release --locked --manifest-path windows-virtual-mic/Cargo.toml
 在安装了 usbip-win2 的测试机上，一次运行一种模式：
 
 ```powershell
-.\windows-virtual-mic\target\release\LyAudioMic.exe tone --attach
+.\windows-virtual-mic\target\release\LyAudioMic.exe tone
 ```
 
 在录音软件中选择名称包含 **LyAudio Microphone** 的输入，应能录到 1 kHz 测试音。按 Ctrl+C 后可启动手机接收模式。把下面的示例 IP 替换为电脑当前的局域网 IPv4 地址：
 
 ```powershell
-.\windows-virtual-mic\target\release\LyAudioMic.exe phone --bind 192.168.8.224:65529 --attach
+.\windows-virtual-mic\target\release\LyAudioMic.exe start --bind 192.168.8.224:65529
 ```
 
 在 LyAudio 手机上的「手机麦克风」中选择该电脑并开始发送。接收器通过 ASMIC001 握手接收 48 kHz 单声道 PCM，请在受信任的局域网内使用。
