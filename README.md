@@ -13,7 +13,7 @@ LyAudio 通过局域网连接 Android 手机与 Windows。Android 和 Windows �
 
 构建目录内含 Flutter 运行库、`LyAudioMic.exe`、`lyaudio_aec.dll` 和 `as-cmd.exe`。移动程序时请保留整个目录。使用手机麦克风需要先安装[已签名的 usbip-win2 0.9.8.1](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1)。
 
-- **手机麦克风**　打开 Windows 端并启动接收，在自动选中该电脑的 LyAudio 安卓端打开「手机麦克风」并点「开始发送」。连接后可以在桌面查看输入电平，在 Windows 或通话软件中选择 **LyAudio Microphone**。如旧版接收器正在使用，先结束旧接收会话，再刷新桌面端。
+- **手机麦克风**　打开 Windows 端并启动接收，在自动选中该电脑的 LyAudio 安卓端打开「手机麦克风」并点「开始发送」。连接后可以在桌面查看输入电平，在 Windows 或通话软件中选择 **LyAudio Microphone**。
 - **电脑声音**　选择系统默认输出或指定扬声器，启动发送。在手机端选中该电脑，打开「电脑声音」并点「开始收听」。
 - **设置**　可以更换网卡、调整电脑声音端口和切换深浅主题。使用同一受信任网络，默认手机麦克风端口是 TCP 65529，电脑声音端口是 65530。
 
@@ -68,7 +68,7 @@ cargo build --release --locked --manifest-path windows-virtual-mic/Cargo.toml
 .\windows-virtual-mic\target\release\LyAudioMic.exe phone --bind 192.168.8.224:65529 --attach
 ```
 
-手机端使用 [Audio Share v0.4.0](https://github.com/liangyuR/audio-share/releases/tag/v0.4.0)，主机填同一个 IPv4 地址，点「将麦克风声音发送到电脑」。接收器使用 v0.4.0 的 ASMIC001 握手和 48 kHz 单声道 PCM。这个协议没有身份验证，仅用于受信任的测试局域网。使用原型前请确认旧接收器已释放 TCP 65529。
+在 LyAudio 手机上的「手机麦克风」中选择该电脑并开始发送。接收器通过 ASMIC001 握手接收 48 kHz 单声道 PCM，请在受信任的局域网内使用。
 
 ### 验证范围
 
@@ -78,4 +78,4 @@ Windows Server 2025 的[首次端到端验证](https://github.com/liangyuR/LyAud
 
 ## 来源
 
-项目保留 [Audio Share](https://github.com/mkckr0/audio-share) 和 [Audio Share Plus](https://github.com/noormdgolam/audio-share/tree/plus) 的提交历史与 [Apache-2.0 许可证](LICENSE)。[原 fork 使用说明](README.upstream.md) 对应旧应用和旧协议。Windows 原型使用 [usbip-audio](https://github.com/network-audio/usbip-audio)（MIT）和 [usbip-win2 的官方驱动包](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1)（BSD-2-Clause）。
+项目保留 [Audio Share](https://github.com/mkckr0/audio-share) 和 [Audio Share Plus](https://github.com/noormdgolam/audio-share/tree/plus) 的提交历史与 [Apache-2.0 许可证](LICENSE)。Windows 原型使用 [usbip-audio](https://github.com/network-audio/usbip-audio)（MIT）和 [usbip-win2 的官方驱动包](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1)（BSD-2-Clause）。
