@@ -11,6 +11,8 @@ class Adapter {
   final int? prefixLength;
   final String address;
   final String name;
+
+  bool get isLoopback => InternetAddress(address).isLoopback;
 }
 
 class Endpoint {
@@ -185,7 +187,7 @@ class WindowsRuntime implements DesktopRuntime {
 
   @override
   Future<void> advertise(Adapter? adapter, int port) async {
-    if (adapter == null || InternetAddress(adapter.address).isLoopback) {
+    if (adapter == null || adapter.isLoopback) {
       _discovery.stop();
       return;
     }

@@ -7,6 +7,22 @@ import 'controller.dart';
 import 'runtime.dart';
 import 'steel.dart';
 
+String _sessionStatus(Session state, bool unavailable) => switch (state.phase) {
+  Phase.starting => '正在启动',
+  Phase.stopping => '正在停止',
+  Phase.listening => state.peers.isEmpty ? '等待连接' : '已连接',
+  Phase.idle => unavailable ? '不可用' : '已停止',
+};
+
+Future<void> _copyHostAddress(BuildContext c, String address) async {
+  await Clipboard.setData(ClipboardData(text: address));
+  if (c.mounted) {
+    ScaffoldMessenger.of(c).showSnackBar(
+      const SnackBar(content: Text('已复制主机地址'), duration: Duration(seconds: 1)),
+    );
+  }
+}
+
 class AudioPage extends StatelessWidget {
   const AudioPage({super.key, required this.desk, required this.route});
   final DeskController desk;
@@ -20,295 +36,243 @@ class AudioPage extends StatelessWidget {
     final unavailable = desk.unavailable(route);
     final external = mic && desk.externalMic;
     final connected = state.peers.isNotEmpty;
-    final label = switch (state.phase) {
-      Phase.starting => '正在启动',
-      Phase.stopping => '正在停止',
-      Phase.listening => connected ? '已连接' : '等待连接',
-      Phase.idle =>
-        external
-            ? '外部接收器'
-            : unavailable != null && desk.host != null
-            ? '不可用'
-            : '已停止',
-    };
-    final main = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SteelCard(
-          large: true,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    mic ? '接收手机声音' : '发送电脑声音',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 18,
-                    ),
-                  ),
-                  Pill(
-                    label,
-                    connected
-                        ? s.ok
-                        : state.busy
-                        ? s.cyan
-                        : external || unavailable != null
-                        ? s.warn
-                        : s.outline,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                mic ? '让局域网内的手机成为 Windows 麦克风。' : '将所选输出设备的声音串流到手机。',
-                style: TextStyle(fontSize: 14, color: s.muted, height: 1.6),
-              ),
-              const SizedBox(height: 18),
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: s.mid,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      connected ? Icons.link_rounded : Icons.link_off_rounded,
-                      color: connected ? s.ok : s.outline,
-                      size: 19,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        connected
-                            ? state.peers.join('\n')
-                            : external
-                            ? '连接由其他接收器管理'
-                            : state.phase == Phase.listening
-                            ? '等待手机连接'
-                            : '未连接手机',
-                        style: connected
-                            ? mono(c)
-                            : TextStyle(color: s.muted, fontSize: 13),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              if (unavailable != null &&
-                  !state.busy &&
-                  !external &&
-                  desk.host != null) ...[
-                Text(
-                  unavailable,
-                  style: TextStyle(color: s.warn, fontSize: 13),
-                ),
-                const SizedBox(height: 8),
-              ],
-              if (external) ...[
-                Text(
-                  '如需用此窗口控制手机麦克风，请先停止原接收器，再刷新设备。',
-                  style: TextStyle(color: s.muted, fontSize: 12, height: 1.5),
-                ),
-                const SizedBox(height: 10),
-              ],
-              if (state.error.isNotEmpty) ...[
-                SelectableText(
-                  state.error,
-                  style: TextStyle(color: s.fault, fontSize: 13),
-                ),
-                const SizedBox(height: 10),
-              ],
-              if (external)
-                OutlinedButton.icon(
-                  onPressed: desk.refreshing ? null : desk.refresh,
-                  icon: const Icon(Icons.refresh, size: 16),
-                  label: const Text('重新检测'),
-                )
-              else
-                FilledButton.icon(
-                  onPressed:
-                      state.phase == Phase.stopping ||
-                          (!state.busy && unavailable != null)
-                      ? null
-                      : () => state.busy ? desk.stop(route) : desk.start(route),
-                  icon: Icon(
-                    state.busy ? Icons.stop_rounded : Icons.play_arrow_rounded,
-                    size: 18,
-                  ),
-                  label: Text(
-                    state.busy
-                        ? (mic ? '停止接收' : '停止发送')
-                        : (mic ? '开始接收' : '开始发送'),
-                  ),
-                ),
-            ],
+    final port = mic ? 65529 : desk.port;
+    final warning = external
+        ? '先停止原接收器，再刷新设备。'
+        : !state.busy && desk.host != null
+        ? unavailable
+        : null;
+    final status = Tooltip(
+      message: state.peers.join('\n'),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.circle,
+            size: 9,
+            color: external || warning != null
+                ? s.warn
+                : connected
+                ? s.ok
+                : state.busy
+                ? s.cyan
+                : s.outline,
           ),
-        ),
-        const SizedBox(height: 16),
-        if (mic) ...[
-          LevelCard(state: state),
-          const SizedBox(height: 16),
-          EchoCard(desk: desk),
-          const SizedBox(height: 16),
-          SteelCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Heading('AI 语音降噪', icon: Icons.graphic_eq),
-                    ),
-                    Semantics(
-                      label: 'AI 语音降噪',
-                      child: Switch(
-                        value: desk.aiDenoise,
-                        onChanged: desk.canConfigureMicrophone
-                            ? (value) => desk.configure(denoise: value)
-                            : null,
-                      ),
-                    ),
-                  ],
-                ),
-                Text(
-                  '使用电脑 CPU 降低手机麦克风的背景噪声。',
-                  style: TextStyle(color: s.muted),
-                ),
-              ],
+          const SizedBox(width: 8),
+          Text(
+            external ? '外部接收器' : _sessionStatus(state, warning != null),
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+    final address = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (desk.address.isEmpty)
+          Text('暂无连接地址', style: TextStyle(color: s.muted))
+        else ...[
+          Flexible(
+            child: SelectableText(
+              '${desk.address}:$port',
+              maxLines: 1,
+              style: mono(c, size: 15),
             ),
           ),
-        ] else
-          SteelCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Heading('播放设备', icon: Icons.speaker_outlined),
-                const SizedBox(height: 14),
-                EndpointPicker(desk: desk),
-                if (desk.host?.endpointError.isNotEmpty == true)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      desk.host!.endpointError,
-                      style: TextStyle(color: s.warn, fontSize: 12),
-                    ),
-                  ),
-              ],
+          IconButton(
+            tooltip: '复制主机地址',
+            icon: const Icon(Icons.copy_outlined, size: 17),
+            onPressed: () => _copyHostAddress(c, desk.address),
+          ),
+        ],
+      ],
+    );
+    final action = external
+        ? OutlinedButton.icon(
+            onPressed: desk.refreshing ? null : desk.refresh,
+            icon: const Icon(Icons.refresh_rounded, size: 17),
+            label: const Text('重新检测'),
+          )
+        : FilledButton.icon(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(124, QingSteel.sizeCtlH),
+              textStyle: Theme.of(c).textTheme.labelLarge
+                  ?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(QingSteel.radiusMd),
+              ),
             ),
-          ),
-      ],
-    );
-    final side = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SteelCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Heading('连接地址', icon: Icons.lan_outlined),
-              const SizedBox(height: 14),
-              SelectableText(
-                desk.address.isEmpty ? '—' : desk.address,
-                style: mono(c, size: 23, weight: FontWeight.w600),
-              ),
-              const SizedBox(height: 12),
-              DataRowItem(
-                '端口',
-                mic ? '65529 / TCP' : '${desk.port} / TCP · UDP',
-                numeric: true,
-              ),
-              DataRowItem(
-                '网卡',
-                desk.host?.adapters
-                        .where((a) => a.address == desk.address)
-                        .firstOrNull
-                        ?.name ??
-                    '—',
-              ),
-              if (desk.address.isNotEmpty)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: IconButton(
-                    tooltip: '复制主机地址',
-                    icon: const Icon(Icons.copy_outlined, size: 16),
-                    onPressed: () async {
-                      await Clipboard.setData(
-                        ClipboardData(text: desk.address),
-                      );
-                      if (c.mounted) {
-                        ScaffoldMessenger.of(c).showSnackBar(
-                          const SnackBar(
-                            content: Text('已复制主机地址'),
-                            duration: Duration(seconds: 1),
-                          ),
-                        );
-                      }
-                    },
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        SteelCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Heading('音频路由', icon: Icons.route_outlined),
-              const SizedBox(height: 16),
-              RouteNode(
-                mic
-                    ? Icons.phone_android_rounded
-                    : Icons.desktop_windows_outlined,
-                mic ? '手机麦克风' : '电脑播放设备',
-              ),
-              Padding(
-                padding: const EdgeInsets.only(left: 10, top: 2, bottom: 2),
-                child: Icon(Icons.south_rounded, size: 16, color: s.outline),
-              ),
-              RouteNode(
-                mic ? Icons.mic_none_rounded : Icons.phone_android_rounded,
-                mic ? 'LyAudio Microphone' : '手机扬声器',
-              ),
-              if (mic) ...[
-                const SizedBox(height: 12),
-                Text(
-                  '在会议软件的输入设备中选择 LyAudio Microphone。',
-                  style: TextStyle(fontSize: 12, height: 1.55, color: s.muted),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
-    return LayoutBuilder(
-      builder: (c, b) {
-        if (b.maxWidth >= 710) {
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(flex: 15, child: main),
-              const SizedBox(width: 16),
-              Expanded(flex: 10, child: side),
-            ],
+            onPressed:
+                state.phase == Phase.stopping ||
+                    (!state.busy && unavailable != null)
+                ? null
+                : () => state.busy ? desk.stop(route) : desk.start(route),
+            icon: Icon(
+              state.busy ? Icons.stop_rounded : Icons.play_arrow_rounded,
+              size: 18,
+            ),
+            label: Text('${state.busy ? '停止' : '开始'}${mic ? '接收' : '发送'}'),
           );
-        }
-        return Column(children: [main, const SizedBox(height: 16), side]);
-      },
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SteelCard(
+          inset: 16,
+          child: LayoutBuilder(
+            builder: (context, bounds) => bounds.maxWidth >= 480
+                ? Row(
+                    children: [
+                      status,
+                      Container(
+                        width: 1,
+                        height: 22,
+                        color: s.line,
+                        margin: const EdgeInsets.symmetric(horizontal: 16),
+                      ),
+                      Expanded(child: address),
+                      action,
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(children: [status, const Spacer(), action]),
+                      const SizedBox(height: 4),
+                      address,
+                    ],
+                  ),
+          ),
+        ),
+        if (warning != null || state.error.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (warning != null)
+                  Text(warning, style: TextStyle(color: s.warn, fontSize: 13)),
+                if (state.error.isNotEmpty)
+                  SelectableText(
+                    state.error,
+                    style: TextStyle(color: s.fault, fontSize: 13),
+                  ),
+              ],
+            ),
+          ),
+        _AudioRoute(route: route, state: state),
+        if (mic)
+          _MicrophoneProcessing(desk: desk)
+        else
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Divider(height: 1),
+                const SizedBox(height: 8),
+                _EndpointPicker(desk: desk, label: '播放设备'),
+                if (desk.host?.endpointError case final String error
+                    when error.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      error,
+                      style: TextStyle(color: s.warn, fontSize: 13),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
 
-class EchoCard extends StatelessWidget {
-  const EchoCard({super.key, required this.desk});
+class _AudioRoute extends StatelessWidget {
+  const _AudioRoute({required this.route, required this.state});
+  final RouteKind route;
+  final Session state;
+
+  @override
+  Widget build(BuildContext c) {
+    final s = Steel.of(c);
+    final linked = state.peers.isNotEmpty;
+    final color = linked ? s.cyan : s.outline;
+    Widget node(IconData icon, String text) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 54, color: s.cyan),
+        const SizedBox(height: 10),
+        Text(
+          text,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+      ],
+    );
+    final mic = route == RouteKind.microphone;
+    final source = mic
+        ? node(Icons.phone_android_rounded, '手机')
+        : node(Icons.desktop_windows_outlined, '电脑播放设备');
+    final target = mic
+        ? node(Icons.mic_none_rounded, 'LyAudio Microphone')
+        : node(Icons.phone_android_rounded, '手机扬声器');
+    final meter = mic ? _InputMeter(state: state) : null;
+    Widget arrow({double? width}) => Padding(
+      padding: const EdgeInsets.only(bottom: 27),
+      child: SizedBox(
+        width: width,
+        child: Row(
+          children: [
+            Expanded(child: Divider(height: 1, thickness: 1, color: color)),
+            Icon(Icons.arrow_forward_rounded, size: 16, color: color),
+          ],
+        ),
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, bounds) => bounds.maxWidth >= 650
+          ? Padding(
+              padding: const EdgeInsets.fromLTRB(26, 120, 26, 106),
+              child: Row(
+                children: [
+                  SizedBox(width: mic ? 86 : 142, child: source),
+                  if (meter != null) ...[
+                    arrow(width: 56),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 27),
+                        child: meter,
+                      ),
+                    ),
+                    arrow(width: 56),
+                  ] else
+                    Expanded(child: arrow()),
+                  SizedBox(width: mic ? 164 : 142, child: target),
+                ],
+              ),
+            )
+          : Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 28),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: source),
+                      arrow(width: 56),
+                      Expanded(child: target),
+                    ],
+                  ),
+                  if (meter != null) ...[const SizedBox(height: 18), meter],
+                ],
+              ),
+            ),
+    );
+  }
+}
+
+class _MicrophoneProcessing extends StatelessWidget {
+  const _MicrophoneProcessing({required this.desk});
   final DeskController desk;
 
   @override
@@ -324,17 +288,17 @@ class EchoCard extends StatelessWidget {
       EchoState.bypass => ('回声消除已旁路', steel.warn),
       null => null,
     };
-    return SteelCard(
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const Divider(height: 1),
+          const SizedBox(height: 8),
           Row(
             children: [
               const Expanded(
-                child: Heading(
-                  '消除电脑音响回声',
-                  icon: Icons.spatial_audio_off_outlined,
-                ),
+                child: Heading('回声消除', icon: Icons.spatial_audio_off_outlined),
               ),
               Semantics(
                 label: '消除电脑音响回声',
@@ -348,137 +312,53 @@ class EchoCard extends StatelessWidget {
             ],
           ),
           if (desk.echoCancellation) ...[
-            const SizedBox(height: 8),
-            ChoiceField<String>(
-              label: '参考音响（实际播放声音的设备）',
-              current: devices[desk.echoReference] ?? '原参考音响不可用',
-              options: devices,
-              onPicked: desk.canConfigureMicrophone
-                  ? (v) => desk.configure(referenceDevice: v)
-                  : null,
-            ),
-            if (status != null) ...[
-              const SizedBox(height: 12),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Pill(status.$1, status.$2),
-              ),
-              if (desk.echoMessage.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    desk.echoMessage,
-                    style: TextStyle(color: steel.muted, fontSize: 12),
-                  ),
+            if (desk.canConfigureMicrophone)
+              Padding(
+                padding: const EdgeInsets.only(left: 27),
+                child: ChoiceField<String>(
+                  label: '参考音响',
+                  current: devices[desk.echoReference] ?? '原参考音响不可用',
+                  selected: desk.echoReference,
+                  options: devices,
+                  onPicked: (v) => desk.configure(referenceDevice: v),
+                  inline: true,
                 ),
+              ),
+            if (status != null) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(27, 0, 0, 8),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 4,
+                  children: [
+                    Text(status.$1, style: TextStyle(color: status.$2)),
+                    if (desk.echoMessage.isNotEmpty &&
+                        desk.echoMessage != status.$1)
+                      Text(
+                        desk.echoMessage,
+                        style: TextStyle(color: steel.muted),
+                      ),
+                  ],
+                ),
+              ),
             ],
           ],
-        ],
-      ),
-    );
-  }
-}
-
-class RouteNode extends StatelessWidget {
-  const RouteNode(this.icon, this.label, {super.key});
-  final IconData icon;
-  final String label;
-  @override
-  Widget build(BuildContext c) => Row(
-    children: [
-      Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          color: Steel.of(c).mid,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Icon(icon, size: 19, color: Steel.of(c).cyan),
-      ),
-      const SizedBox(width: 10),
-      Expanded(
-        child: Text(
-          label,
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
-        ),
-      ),
-    ],
-  );
-}
-
-class LevelCard extends StatelessWidget {
-  const LevelCard({super.key, required this.state});
-  final Session state;
-  @override
-  Widget build(BuildContext c) {
-    final s = Steel.of(c);
-    return SteelCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Heading('输入电平', icon: Icons.equalizer_rounded),
-          const SizedBox(height: 16),
-          ValueListenableBuilder<double?>(
-            valueListenable: state.peak,
-            builder: (c, peak, _) {
-              final db = peak == null || peak == 0
-                  ? double.negativeInfinity
-                  : 20 * math.log(peak) / math.ln10;
-              final n = ((db.clamp(-60, 0) + 60) / 60 * 36).round();
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      Text(
-                        peak == null
-                            ? '—'
-                            : db.isFinite
-                            ? db.toStringAsFixed(1)
-                            : '−∞',
-                        style: mono(c, size: 28, weight: FontWeight.w600),
-                      ),
-                      const SizedBox(width: 8),
-                      Text('dBFS', style: mono(c, size: 12, color: s.muted)),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  ExcludeSemantics(
-                    child: Row(
-                      children: [
-                        for (int i = 0; i < 36; i++)
-                          Expanded(
-                            child: Container(
-                              margin: const EdgeInsets.only(right: 2),
-                              height: 15,
-                              decoration: BoxDecoration(
-                                color: i >= n
-                                    ? s.high
-                                    : i >= 34
-                                    ? s.ng
-                                    : i >= 29
-                                    ? s.warn
-                                    : s.cyan,
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      for (final v in ['−60', '−40', '−20', '0 dBFS'])
-                        Text(v, style: mono(c, size: 10, color: s.muted)),
-                    ],
-                  ),
-                ],
-              );
-            },
+          const SizedBox(height: 8),
+          const Divider(height: 1),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Expanded(child: Heading('AI 语音降噪', icon: Icons.graphic_eq)),
+              Semantics(
+                label: 'AI 语音降噪',
+                child: Switch(
+                  value: desk.aiDenoise,
+                  onChanged: desk.canConfigureMicrophone
+                      ? (value) => desk.configure(denoise: value)
+                      : null,
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -486,9 +366,87 @@ class LevelCard extends StatelessWidget {
   }
 }
 
-class EndpointPicker extends StatelessWidget {
-  const EndpointPicker({super.key, required this.desk});
+class _InputMeter extends StatelessWidget {
+  const _InputMeter({required this.state});
+  final Session state;
+
+  @override
+  Widget build(BuildContext c) {
+    final s = Steel.of(c);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+      decoration: BoxDecoration(
+        color: s.mid,
+        border: Border.all(color: s.line),
+        borderRadius: BorderRadius.circular(QingSteel.radiusMd),
+      ),
+      child: ValueListenableBuilder<double?>(
+        valueListenable: state.peak,
+        builder: (c, peak, _) {
+          const segments = 22;
+          final db = peak == null || peak == 0
+              ? double.negativeInfinity
+              : 20 * math.log(peak) / math.ln10;
+          final filled = ((db.clamp(-60, 0) + 60) / 60 * segments).round();
+          final value = peak == null
+              ? '—'
+              : db.isFinite
+              ? db.toStringAsFixed(1)
+              : '−∞';
+          const label = Text('输入电平', style: TextStyle(fontSize: 14));
+          final readout = Text('$value dBFS', style: mono(c, size: 14));
+          final scale = ExcludeSemantics(
+            child: Row(
+              children: [
+                for (var i = 0; i < segments; i++)
+                  Expanded(
+                    child: Container(
+                      margin: EdgeInsets.only(right: i == segments - 1 ? 0 : 2),
+                      height: 13,
+                      decoration: BoxDecoration(
+                        color: i >= filled
+                            ? s.high
+                            : i == segments - 1
+                            ? s.ng
+                            : i >= segments - 4
+                            ? s.warn
+                            : s.cyan,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+          return LayoutBuilder(
+            builder: (context, bounds) => bounds.maxWidth >= 300
+                ? Row(
+                    children: [
+                      label,
+                      const SizedBox(width: 12),
+                      Expanded(child: scale),
+                      const SizedBox(width: 12),
+                      readout,
+                    ],
+                  )
+                : Column(
+                    children: [
+                      Row(children: [label, const Spacer(), readout]),
+                      const SizedBox(height: 10),
+                      scale,
+                    ],
+                  ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _EndpointPicker extends StatelessWidget {
+  const _EndpointPicker({required this.desk, this.label = '串流音频设备'});
   final DeskController desk;
+  final String label;
   @override
   Widget build(BuildContext c) {
     final options = {
@@ -496,10 +454,12 @@ class EndpointPicker extends StatelessWidget {
       for (final e in desk.host?.endpoints ?? <Endpoint>[]) e.id: e.name,
     };
     return ChoiceField<String>(
-      label: '要串流的音频设备',
+      label: label,
       current: options[desk.endpoint] ?? '原设备不可用',
+      selected: desk.endpoint,
       options: options,
       onPicked: desk.computer.busy ? null : (s) => desk.configure(device: s),
+      inline: true,
     );
   }
 }
@@ -511,47 +471,60 @@ class SettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     final s = Steel.of(c), host = desk.host;
-    final addresses = {
-      '': '自动选择局域网',
+    final adapters = {
       for (final a in host?.adapters ?? <Adapter>[])
-        a.address: '${a.address}  ·  ${a.name}',
+        if (!a.isLoopback) a.address: '${a.name} · ${a.address}',
     };
+    final options = {'': '自动选择网卡', ...adapters};
+    final preferred = desk.preferredAddress ?? '';
+    final localOnly =
+        host?.adapters.any((a) => a.address == preferred && a.isLoopback) ??
+        false;
+    final networkValue =
+        adapters[preferred] ??
+        switch (host) {
+          null => '检测中',
+          _ when adapters.containsKey(desk.address) =>
+            '${preferred.isEmpty ? '自动' : '备用'} · ${desk.address}',
+          _ when localOnly => '仅限本机',
+          _ when preferred.isNotEmpty => '原网卡不可用',
+          _ => '暂无可用网卡',
+        };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SteelCard(
           large: true,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Heading('网络与设备', icon: Icons.lan_outlined),
-              const SizedBox(height: 16),
-              ChoiceField<String>(
-                label: '监听网卡',
-                current: desk.preferredAddress == null
-                    ? '自动选择局域网 · ${desk.address.isEmpty ? '等待网络' : desk.address}'
-                    : addresses[desk.preferredAddress] ??
-                          '原网卡不可用 · ${desk.address}',
-                options: addresses,
-                onPicked: desk.mic.busy || desk.computer.busy
-                    ? null
-                    : (ip) => desk.configure(ip: ip),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  const Expanded(child: Text('电脑声音端口')),
-                  Text('${desk.port}', style: mono(c)),
-                  IconButton(
-                    tooltip: '修改电脑声音端口',
-                    onPressed: desk.computer.busy ? null : () => changePort(c),
-                    icon: const Icon(Icons.edit_outlined, size: 16),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Heading('网络与设备', icon: Icons.lan_outlined),
+                const SizedBox(height: 10),
+                ChoiceField<String>(
+                  label: '局域网网卡',
+                  current: networkValue,
+                  selected: preferred,
+                  options: options,
+                  onPicked: desk.mic.busy || desk.computer.busy
+                      ? null
+                      : (ip) => desk.configure(ip: ip),
+                  inline: true,
+                ),
+                InkWell(
+                  borderRadius: BorderRadius.circular(QingSteel.radiusSm),
+                  onTap: desk.computer.busy ? null : () => changePort(c),
+                  child: SettingsRow(
+                    label: '电脑声音端口',
+                    value: '${desk.port}',
+                    icon: Icons.edit_outlined,
+                    enabled: !desk.computer.busy,
                   ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              EndpointPicker(desk: desk),
-            ],
+                ),
+                _EndpointPicker(desk: desk),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 16),

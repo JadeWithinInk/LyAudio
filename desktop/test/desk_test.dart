@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lyaudio/controller.dart';
 import 'package:lyaudio/main.dart';
@@ -253,15 +254,36 @@ void main() {
   });
 
   testWidgets(
-    'the receiver page selects a reference device and shows a bypass event',
+    'the receiver home exposes its connection, level and processing controls',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1100, 960);
       addTearDown(tester.view.reset);
       final rt = FakeRuntime();
       final desk = DeskController(rt);
+      String? copiedAddress;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copiedAddress = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        },
+      );
       await tester.pumpWidget(LyAudioApp(controller: desk));
       await tester.pumpAndSettle();
+      expect(find.text('${FakeRuntime.addr}:65529'), findsOneWidget);
+      final phone = find.text('手机');
+      final microphone = find.text('LyAudio Microphone');
+      expect(
+        tester.getCenter(phone).dx,
+        lessThan(tester.getCenter(microphone).dx),
+      );
+      await tester.tap(find.byTooltip('复制主机地址'));
+      await tester.pumpAndSettle();
+      expect(copiedAddress, FakeRuntime.addr);
+
       Finder toggle(String label) => find.descendant(
         of: find.byWidgetPredicate(
           (w) => w is Semantics && w.properties.label == label,
@@ -279,7 +301,9 @@ void main() {
       await tester.ensureVisible(find.text('跟随系统默认播放设备'));
       await tester.tap(find.text('跟随系统默认播放设备'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Local playback').last);
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<String>, 'Local playback'),
+      );
       await tester.pumpAndSettle();
       expect(desk.endpoint, 'default');
       expect(desk.echoReference, 'device1');
@@ -291,12 +315,29 @@ void main() {
       expect(find.text('正在消除回声'), findsNothing);
       final proc = rt.processes[RouteKind.microphone]!;
       proc.event({'event': 'ready'});
+      await tester.pumpAndSettle();
+      expect(find.text('等待连接'), findsOneWidget);
+      proc.event({'event': 'connected', 'peer': '192.168.1.20:3881'});
+      proc.event({'event': 'level', 'peak': 0.0630957344});
       proc.event({'event': 'aec', 'state': 'bypass', 'message': '未能打开参考设备'});
       await tester.pumpAndSettle();
+      final level = find.text('-24.0 dBFS');
+      expect(find.text('已连接'), findsOneWidget);
+      expect(level, findsOneWidget);
       expect(find.text('回声消除已旁路'), findsOneWidget);
       expect(find.text('未能打开参考设备'), findsOneWidget);
-      await tester.tap(find.text('停止接收'));
+
+      tester.view.physicalSize = const Size(480, 640);
       await tester.pumpAndSettle();
+      expect(find.text('${FakeRuntime.addr}:65529'), findsOneWidget);
+      expect(level, findsOneWidget);
+      expect(tester.takeException(), isNull);
+      final stop = find.text('停止接收');
+      await tester.ensureVisible(stop);
+      await tester.tap(stop);
+      await tester.pumpAndSettle();
+      expect(find.text('开始接收'), findsOneWidget);
+      expect(level, findsNothing);
     },
   );
   test(
@@ -434,32 +475,167 @@ void main() {
     expect(b.port, 60000);
   });
   testWidgets(
+    'LAN picker aligns to its field and distinguishes automatic and manual',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(480, 640);
+      addTearDown(tester.view.reset);
+      const ethernet = Adapter(FakeRuntime.addr, '以太网 3');
+      const wifi = Adapter('192.168.2.10', 'Wi-Fi');
+      const loopback = Adapter('127.0.0.1', 'Loopback Pseudo-Interface 1');
+      final runtime = FakeRuntime()..adapters = [ethernet, wifi, loopback];
+      final desk = DeskController(runtime);
+      await tester.pumpWidget(LyAudioApp(controller: desk));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(NavigationDestination).at(2));
+      await tester.pumpAndSettle();
+      const autoValue = '自动 · 192.168.1.10';
+      expect(
+        tester.getCenter(find.text(autoValue)).dy,
+        closeTo(tester.getCenter(find.text('局域网网卡')).dy, 0.1),
+      );
+      final field = find.widgetWithText(PopupMenuButton<String>, autoValue);
+      final fieldRect = tester.getRect(field);
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      final autoItem = find.widgetWithText(
+        CheckedPopupMenuItem<String>,
+        '自动选择网卡',
+      );
+      final autoRect = tester.getRect(autoItem);
+      expect(autoRect.left, closeTo(fieldRect.left, 0.1));
+      expect(autoRect.right, closeTo(fieldRect.right, 0.1));
+      expect(autoRect.top, greaterThan(fieldRect.bottom));
+      expect(
+        tester.widget<CheckedPopupMenuItem<String>>(autoItem).checked,
+        true,
+      );
+      expect(find.textContaining('127.0.0.1'), findsNothing);
+
+      const wifiLabel = 'Wi-Fi · 192.168.2.10';
+      final wifiItem = find.widgetWithText(
+        CheckedPopupMenuItem<String>,
+        wifiLabel,
+      );
+      await tester.tap(wifiItem);
+      await tester.pumpAndSettle();
+      expect(desk.preferredAddress, wifi.address);
+      expect(desk.address, wifi.address);
+
+      await tester.tap(find.text(wifiLabel));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<CheckedPopupMenuItem<String>>(wifiItem).checked,
+        true,
+      );
+      await tester.tapAt(const Offset(8, 8));
+      await tester.pumpAndSettle();
+
+      runtime.adapters = [ethernet, loopback];
+      await desk.refresh();
+      await tester.pumpAndSettle();
+      const fallbackValue = '备用 · 192.168.1.10';
+      expect(find.text(fallbackValue), findsOneWidget);
+      await tester.tap(find.text(fallbackValue));
+      await tester.pumpAndSettle();
+      await tester.tap(autoItem);
+      await tester.pumpAndSettle();
+      expect(desk.preferredAddress, isNull);
+      expect(desk.address, ethernet.address);
+
+      runtime.adapters = [loopback];
+      await desk.refresh();
+      await tester.pumpAndSettle();
+      expect(find.text('暂无可用网卡'), findsOneWidget);
+    },
+  );
+  testWidgets(
     'desktop and compact layouts expose routes, selections and settings',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final model = DeskController(FakeRuntime());
+      final runtime = FakeRuntime();
+      final model = DeskController(runtime);
       tester.view.physicalSize = const Size(1100, 720);
       await tester.pumpWidget(LyAudioApp(controller: model));
       await tester.pumpAndSettle();
+      final refresh = find.byTooltip('刷新设备');
+      expect(
+        find.descendant(of: find.byType(NavigationPane), matching: refresh),
+        findsOneWidget,
+      );
+      expect(
+        tester.getTopLeft(find.byKey(const PageStorageKey('view-0'))).dy,
+        16,
+      );
       expect(find.text('开始接收'), findsOneWidget);
       expect(find.text('输入电平'), findsOneWidget);
+      model.configure(serverPort: 65230);
       await tester.tap(find.text('电脑声音').first);
       await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.byKey(const PageStorageKey('view-1'))).dy,
+        16,
+      );
       expect(find.text('开始发送'), findsOneWidget);
+      expect(find.text('${FakeRuntime.addr}:65230'), findsOneWidget);
+      expect(
+        tester.getCenter(find.text('电脑播放设备')).dx,
+        lessThan(tester.getCenter(find.text('手机扬声器')).dx),
+      );
+      expect(find.text('输入电平'), findsNothing);
       await tester.tap(find.text('跟随系统默认设备'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Local playback').last);
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<String>, 'Local playback'),
+      );
       await tester.pumpAndSettle();
       expect(model.endpoint, 'device1');
+      await tester.tap(find.text('开始发送'));
+      await tester.pumpAndSettle();
+      final sender = runtime.processes[RouteKind.computer]!;
+      sender.event({'event': 'listening'});
+      await tester.pumpAndSettle();
+      expect(find.text('等待连接'), findsOneWidget);
+      sender.event({
+        'event': 'connected',
+        'address': '192.168.1.20',
+        'port': 11000,
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('已连接'), findsOneWidget);
+      final picker = find.byType(PopupMenuButton<String>);
+      expect(tester.widget<PopupMenuButton<String>>(picker).enabled, isFalse);
       for (final width in [760.0, 480.0]) {
         tester.view.physicalSize = Size(width, 640);
         await tester.pumpAndSettle();
+        expect(refresh, findsOneWidget);
+        final advertised = runtime.advertised.length;
+        await tester.tap(refresh);
+        await tester.pumpAndSettle();
+        expect(runtime.advertised, hasLength(advertised + 1));
         expect(tester.takeException(), isNull);
       }
+      await tester.tap(find.text('停止发送'));
+      await tester.pumpAndSettle();
+      expect(find.text('已停止'), findsOneWidget);
+      expect(tester.widget<PopupMenuButton<String>>(picker).enabled, isTrue);
       await tester.tap(find.byType(NavigationDestination).at(2));
       await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.byKey(const PageStorageKey('view-2'))).dy,
+        12,
+      );
       expect(find.text('网络与设备'), findsOneWidget);
+      expect(
+        tester.getCenter(find.text('Local playback')).dy,
+        closeTo(tester.getCenter(find.text('串流音频设备')).dy, 0.1),
+      );
+      await tester.tap(find.text('电脑声音端口'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
       expect(find.text('深色'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

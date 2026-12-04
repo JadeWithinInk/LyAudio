@@ -214,60 +214,129 @@ class DataRowItem extends StatelessWidget {
   );
 }
 
+class SettingsRow extends StatelessWidget {
+  const SettingsRow({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.enabled,
+  });
+
+  final String label, value;
+  final IconData icon;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext c) {
+    final s = Steel.of(c);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
+            Text(label, style: const TextStyle(fontSize: 14)),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Text(
+                value,
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: s.muted, fontSize: 14),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(icon, size: 16, color: enabled ? s.muted : s.outline),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class ChoiceField<T> extends StatelessWidget {
   const ChoiceField({
     super.key,
     required this.label,
     required this.current,
+    required this.selected,
     required this.options,
     required this.onPicked,
     this.icon = Icons.expand_more,
+    this.inline = false,
   });
   final String label, current;
+  final T selected;
   final Map<T, String> options;
   final void Function(T)? onPicked;
   final IconData icon;
+  final bool inline;
   @override
   Widget build(BuildContext c) {
     final s = Steel.of(c);
+    final enabled = onPicked != null && options.isNotEmpty;
+    final field = LayoutBuilder(
+      builder: (c, bounds) => PopupMenuButton<T>(
+        enabled: enabled,
+        tooltip: inline ? '' : label,
+        borderRadius: inline ? BorderRadius.circular(QingSteel.radiusSm) : null,
+        position: PopupMenuPosition.under,
+        offset: const Offset(0, 4),
+        constraints: BoxConstraints.tightFor(width: bounds.maxWidth),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(QingSteel.radiusSm),
+          side: BorderSide(color: s.line),
+        ),
+        onSelected: onPicked,
+        itemBuilder: (c) => [
+          for (final e in options.entries)
+            CheckedPopupMenuItem<T>(
+              value: e.key,
+              checked: e.key == selected,
+              child: Text(e.value),
+            ),
+        ],
+        child: inline
+            ? SettingsRow(
+                label: label,
+                value: current,
+                icon: icon,
+                enabled: enabled,
+              )
+            : Container(
+                padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+                decoration: BoxDecoration(
+                  color: s.mid,
+                  borderRadius: BorderRadius.circular(QingSteel.radiusSm),
+                  border: Border.all(color: s.line),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        current,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: enabled ? s.ink : s.muted,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Icon(icon, size: 16, color: s.muted),
+                  ],
+                ),
+              ),
+      ),
+    );
+    if (inline) return field;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label, style: TextStyle(fontSize: 12, color: s.muted)),
         const SizedBox(height: 6),
-        PopupMenuButton<T>(
-          enabled: onPicked != null && options.isNotEmpty,
-          tooltip: label,
-          position: PopupMenuPosition.under,
-          onSelected: onPicked,
-          itemBuilder: (c) => [
-            for (final e in options.entries)
-              PopupMenuItem<T>(value: e.key, child: Text(e.value)),
-          ],
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
-            decoration: BoxDecoration(
-              color: s.mid,
-              borderRadius: BorderRadius.circular(QingSteel.radiusSm),
-              border: Border.all(color: s.line),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    current,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: onPicked == null ? s.muted : s.ink,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Icon(icon, size: 16, color: s.muted),
-              ],
-            ),
-          ),
-        ),
+        field,
       ],
     );
   }
