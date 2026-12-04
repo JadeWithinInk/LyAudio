@@ -1,4 +1,6 @@
-/.gradle
+.gradle/
+/protocol-tests/.kotlin/
+/protocol-tests/build/
 /captures/
 /local.properties
 GeneratedPluginRegistrant.java
