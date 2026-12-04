@@ -8,5 +8,3 @@
 4. 检查草稿资产及发布说明后，按需发布。手动运行工作流或提交涉及当前产品的 PR 时，两个安装包可从运行的 Artifacts 下载。
 
 Android APK 使用现有 Gradle 开发签名配置，文件名包含 `dev-signed`。CI 的临时 runner 可以生成不同的开发证书，跨构建覆盖安装需要相同证书。公开分发需要单独配置并持续保管正式签名密钥。
-
-旧版 Audio Share Android、MFC 与独立命令行程序继续通过 **Legacy Audio Share release** 手动构建，沿用根目录的 `VERSION` 和 `v<版本号>` 标签。**Legacy Audio Share SourceForge defaults** 负责旧版的 SourceForge 下载设置。Plus APK 和独立 Linux 发送器仍有各自的构建入口。
