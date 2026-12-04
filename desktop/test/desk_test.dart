@@ -121,7 +121,14 @@ void main() {
       );
       for (final args in [on, sender]) {
         expect(args.first, 'start');
-        expect(args, containsAllInOrder(['--bind', '--events-json', '--stop-on-stdin-close']));
+        expect(
+          args,
+          containsAllInOrder([
+            '--bind',
+            '--events-json',
+            '--stop-on-stdin-close',
+          ]),
+        );
       }
       expect(sender, containsAllInOrder(['--endpoint', 'computer-source']));
       expect(sender, isNot(contains('--aec-device')));
@@ -440,17 +447,11 @@ void main() {
     await d.initialize();
     await d.start(RouteKind.computer);
     final child = rt.processes[RouteKind.computer]!;
-    child.event({
-      'event': 'ready',
-      'address': '${FakeRuntime.addr}:65530',
-    });
+    child.event({'event': 'ready', 'address': '${FakeRuntime.addr}:65530'});
     for (final p in [3000, 3001]) {
       child.event({'event': 'connected', 'peer': '192.168.1.20:$p'});
     }
-    child.event({
-      'event': 'disconnected',
-      'peer': '192.168.1.20:3001',
-    });
+    child.event({'event': 'disconnected', 'peer': '192.168.1.20:3001'});
     await settle();
     expect(d.computer.phase, Phase.listening);
     expect(d.computer.peers, {'192.168.1.20:3000'});

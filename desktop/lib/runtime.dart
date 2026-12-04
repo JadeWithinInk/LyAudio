@@ -135,10 +135,16 @@ class WindowsRuntime implements DesktopRuntime {
   Future<bool> foreignMic() async {
     final name = engineNames[RouteKind.microphone]!;
     final tasks = await Process.run(systemExe('tasklist.exe'), [
-      '/FI', 'IMAGENAME eq $name', '/FO', 'CSV', '/NH',
+      '/FI',
+      'IMAGENAME eq $name',
+      '/FO',
+      'CSV',
+      '/NH',
     ]);
     if (tasks.exitCode != 0) throw StateError('无法检查正在运行的麦克风接收器。');
-    if (!tasks.stdout.toString().toLowerCase().contains('"${name.toLowerCase()}"')) {
+    if (!tasks.stdout.toString().toLowerCase().contains(
+      '"${name.toLowerCase()}"',
+    )) {
       return false;
     }
     final result = await Process.run(
@@ -307,8 +313,10 @@ class WindowsRuntime implements DesktopRuntime {
           if (e.value.gateway) e.key,
       },
     );
-    final mic = await File(binFile(engineNames[RouteKind.microphone]!)).exists();
-    final server = await File(binFile(engineNames[RouteKind.computer]!)).exists();
+    final mic = await File(binFile(engineNames[RouteKind.microphone]!))
+        .exists();
+    final server = await File(binFile(engineNames[RouteKind.computer]!))
+        .exists();
     final usb = await _clientInstalled();
     final driver = await Process.run(systemExe('reg.exe'), [
       'query',
@@ -322,7 +330,9 @@ class WindowsRuntime implements DesktopRuntime {
       if (server) RouteKind.computer,
     ]) {
       try {
-        final process = await Process.start(binFile(engineNames[route]!), ['devices']);
+        final process = await Process.start(binFile(engineNames[route]!), [
+          'devices',
+        ]);
         final lines = process.stdout
             .transform(const Utf8Decoder(allowMalformed: true))
             .join();
