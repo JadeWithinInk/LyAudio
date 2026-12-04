@@ -2,7 +2,7 @@
 name = "lyaudio-virtual-mic"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.91"
 license = "Apache-2.0"
 publish = false
 
@@ -18,6 +18,7 @@ path = "src/speaker_main.rs"
 ctrlc = "3.4"
 nnnoiseless = { version = "=0.5.2", default-features = false }
 serde_json = "1"
+sonora = "=0.3.0"
 usbip-audio = { git = "https://github.com/network-audio/usbip-audio.git", rev = "58032ab0664ffec1d0c178f40a3a69359c21f597" }
 
 [build-dependencies]

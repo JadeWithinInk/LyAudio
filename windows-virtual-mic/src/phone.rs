@@ -1,4 +1,5 @@
 use crate::{echo::EchoSession, events::Events, processing::MicProcessing, source::PcmQueue};
+use lyaudio_virtual_mic::aec::AecBackend;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Mutex;
@@ -88,7 +89,7 @@ fn session(
     peer: SocketAddr,
     queue: &Mutex<PcmQueue>,
     events: &Events,
-    aec_device: Option<&str>,
+    aec: Option<(&str, AecBackend)>,
     ai_denoise: bool,
     stopping: &mut impl FnMut() -> bool,
 ) -> io::Result<()> {
@@ -96,7 +97,7 @@ fn session(
         return Ok(());
     }
     events.connected(peer);
-    let echo = aec_device.and_then(|device| EchoSession::open(device, events));
+    let echo = aec.and_then(|(device, backend)| EchoSession::open(device, backend, events));
     let processing = MicProcessing::new(echo, ai_denoise);
     let result = stream_pcm(&mut stream, queue, events, processing, stopping);
     queue.lock().unwrap().reset();
@@ -114,7 +115,7 @@ pub fn receive(
     listener: TcpListener,
     queue: &Mutex<PcmQueue>,
     events: &Events,
-    aec_device: Option<&str>,
+    aec: Option<(&str, AecBackend)>,
     ai_denoise: bool,
     mut stopping: impl FnMut() -> bool,
 ) -> io::Result<()> {
@@ -122,15 +123,8 @@ pub fn receive(
     while !stopping() {
         match listener.accept() {
             Ok((stream, addr)) => {
-                if let Err(e) = session(
-                    stream,
-                    addr,
-                    queue,
-                    events,
-                    aec_device,
-                    ai_denoise,
-                    &mut stopping,
-                ) {
+                if let Err(e) = session(stream, addr, queue, events, aec, ai_denoise, &mut stopping)
+                {
                     events.error(&format!("phone {addr}: {e}"), false);
                 }
             }

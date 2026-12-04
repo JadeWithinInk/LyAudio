@@ -1,34 +1,7 @@
 use crate::{echo::EchoSession, events::Events, source::PcmQueue};
-use nnnoiseless::DenoiseState;
+use lyaudio_virtual_mic::denoiser::NeuralDenoiser;
+pub use lyaudio_virtual_mic::denoiser::SAMPLES;
 use std::sync::Mutex;
-
-pub const SAMPLES: usize = DenoiseState::FRAME_SIZE;
-
-struct NeuralDenoiser {
-    model: Box<DenoiseState<'static>>,
-    previous: [f32; SAMPLES],
-}
-
-impl NeuralDenoiser {
-    fn new() -> Self {
-        Self {
-            model: DenoiseState::new(),
-            previous: [0.0; SAMPLES],
-        }
-    }
-
-    fn process(&mut self, frame: &mut [i16; SAMPLES]) {
-        let input = frame.map(f32::from);
-        let mut wet = [0.0; SAMPLES];
-        self.model.process_frame(&mut wet, &input);
-        // RNNoise overlap-add emits the previous 10 ms. Align the dry signal
-        // before mixing to preserve quieter speech without creating a second onset.
-        for ((out, wet), dry) in frame.iter_mut().zip(wet).zip(self.previous) {
-            *out = (0.80 * wet + 0.20 * dry).round() as i16;
-        }
-        self.previous = input;
-    }
-}
 
 struct Frames {
     bytes: [u8; SAMPLES * 2],
@@ -68,7 +41,7 @@ impl MicProcessing {
         Self {
             frames: Frames::new(),
             echo,
-            denoiser: ai_denoise.then(NeuralDenoiser::new),
+            denoiser: ai_denoise.then(NeuralDenoiser::default),
         }
     }
 
@@ -79,8 +52,8 @@ impl MicProcessing {
         let mut peak = 0;
         self.frames.push(input, |bytes| {
             let mut samples = [0i16; SAMPLES];
-            for (s, pair) in samples.iter_mut().zip(bytes.chunks_exact(2)) {
-                *s = i16::from_le_bytes([pair[0], pair[1]]);
+            for (s, &pair) in samples.iter_mut().zip(bytes.as_chunks::<2>().0) {
+                *s = i16::from_le_bytes(pair);
             }
             if let Some(echo) = &mut self.echo {
                 echo.process(&mut samples, events);
@@ -88,8 +61,8 @@ impl MicProcessing {
             if let Some(denoiser) = &mut self.denoiser {
                 denoiser.process(&mut samples);
             }
-            for (pair, s) in bytes.chunks_exact_mut(2).zip(samples) {
-                pair.copy_from_slice(&s.to_le_bytes());
+            for (pair, s) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(samples) {
+                *pair = s.to_le_bytes();
             }
             peak = peak.max(queue.lock().unwrap().push(bytes));
         });
@@ -101,12 +74,13 @@ impl MicProcessing {
 mod tests {
     use super::*;
     use crate::source::Source;
+    use nnnoiseless::DenoiseState;
     use usbip_audio::uac2::Uac2Streams;
 
     #[test]
     fn neural_and_mixed_impulse_peak_are_delayed_by_one_frame() {
         let mut model = DenoiseState::new();
-        let mut mixed = NeuralDenoiser::new();
+        let mut mixed = NeuralDenoiser::default();
         let mut wet_peak = (0.0, 0);
         let mut mixed_peak = (0, 0);
         let onset = SAMPLES * 3 + 157;
@@ -134,7 +108,7 @@ mod tests {
 
     #[test]
     fn neural_suppresses_stationary_noise_and_accepts_silence() {
-        let mut suppressor = NeuralDenoiser::new();
+        let mut suppressor = NeuralDenoiser::default();
         let mut silence = [0; SAMPLES];
         suppressor.process(&mut silence);
         assert_eq!(silence, [0; SAMPLES]);
@@ -186,9 +160,9 @@ mod tests {
         };
         assert_eq!(read(false, 71), samples);
         let mut expected = samples.clone();
-        let mut model = NeuralDenoiser::new();
-        for frame in expected.chunks_exact_mut(SAMPLES) {
-            model.process(frame.try_into().unwrap());
+        let mut model = NeuralDenoiser::default();
+        for frame in expected.as_chunks_mut::<SAMPLES>().0 {
+            model.process(frame);
         }
         expected[4 * SAMPLES..].fill(0);
         assert_eq!(read(true, 73), expected);

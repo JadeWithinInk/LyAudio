@@ -2,7 +2,7 @@
 
 ## 目标与使用方式
 
-手机放在电脑音响附近时，听筒、会议和录音软件应收到使用者的声音，同时降低音响播放内容回到麦克风的音量。在 Windows 的「手机麦克风」页启用「消除电脑音响回声」，参考设备选择正在外放的音响。默认跟随系统播放设备。改用耳机时可以关闭此项。切换设置后重新启动接收即可。
+在 Windows 的「手机麦克风」页启用「消除电脑音响回声」，参考音响选择游戏、语音聊天实际使用的播放设备。默认的 Sonora 双参考使用同一端点的左右声道，Speex 使用单声道参考。比较两种算法时，先停止接收，切换算法后重新启动；保持参考音响、音量、手机位置和 AI 降噪开关一致。
 
 ## 信号路径
 
@@ -23,8 +23,8 @@ Windows 接收端可以直接取得正在外放的数字参考。手机自带的
 ## 分帧、会话与故障
 
 - 手机仍以 48 kHz、单声道、16 位小端 PCM 发送。接收端跨 TCP 分片拼出 480 个样本，再交给滤波器。这样每帧为 10 ms，分帧额外等待最多约一帧。
-- Rust 接收器与电脑声音发送器共用 WASAPI 回环采集。接收器请求 48 kHz、单声道、16 位 PCM 作为回声参考，发送器按播放设备的混音格式取样。参考处理和采集绑定手机会话，手机断开后释放设备与滤波状态。播放短暂停顿时，继续推进零样本并最多保留约 900 ms 的参考历史，让仍在回传的句尾和反射声完成处理。参考信号只在电脑内存中处理。
-- 从最近约 720 ms 的播放参考中搜索与手机录音匹配的片段。取得稳定匹配后，用亚采样插值跟踪两台设备的时钟偏差，再由 SpeexDSP 的 120 ms 自适应滤波器估计音响直达声和房间反射。等待匹配和设备不可用时传送原声。独立的近端语音无需等待音响发声。
+- Rust 接收器与电脑声音发送器共用 WASAPI 回环采集。Sonora 请求 48 kHz、16 位立体声参考，保留左右顺序，使用 AEC3 内部延迟估计和 8 个延迟搜索滤波器。手机输入和虚拟麦克风输出都为单声道。参考处理绑定手机会话，播放短暂停顿时继续补零，连续无信号约 900 ms 后清除状态。
+- 选择 Speex 时，接收器请求 48 kHz、16 位单声道参考，在约 720 ms 的候选延迟范围内搜索匹配，使用亚采样插值跟踪时钟偏差，再由 SpeexDSP 的 120 ms 滤波器估计直达声和反射。
 - 界面区分等待参考、正在处理和旁路。参考设备不可用时传递原声，并定期重新打开设备。输入电平取自送入虚拟麦克风的处理后 PCM。
 
 ## 适用边界
@@ -45,7 +45,7 @@ LyAudio 在 Windows 上先用实际外放参考消除回声，再按用户选择
 
 后续若引入双输入神经模型，应让它与现有方案使用同一份对齐后的电脑播放参考。应重点比较音响削波、人声与会议对端同时发声、弱近端以及语音开头和结尾，并记录近端损伤与额外延迟。微软 AEC Challenge 同时使用单讲和双讲场景、主观听感及词准确率评价模型。[AEC Challenge](https://github.com/microsoft/AEC-Challenge)
 
-## 合成信号验证
+## Speex 基线与降噪验证
 
 Windows x64 的 Release 测试用独立生成的两个声音代表音响和用户，模拟五条回声路径。双讲指标以已知的干净近端信号为基准，能检出误伤人声的情况。
 
@@ -74,6 +74,8 @@ Windows x64 的 Release 测试用独立生成的两个声音代表音响和用�
 
 ## 复现入口
 
+Sonora AEC3 与当前 Speex 后端的离线对比覆盖了中文双讲、长延迟、时钟漂移以及微软真实设备录音。[原型、实测结果与复现方法](../experiments/aec-compare/README.md)
+
 ```powershell
 .\scripts\build-windows-desktop.ps1
 cargo test --locked --manifest-path windows-virtual-mic/Cargo.toml
@@ -84,14 +86,14 @@ python scripts/test-speaker-echo.py desktop/build/windows/x64/runner/Release --s
 对相同输入逐帧回放，Rust 对齐实现及静态 SpeexDSP 1.2.1 内核与原 C++ 实现的 4,330 帧处理状态和 2,078,400 个输出样点完全一致。复现合成回声、双讲和时钟偏差的指标：
 
 ```powershell
-cargo test --release --locked --manifest-path windows-virtual-mic/Cargo.toml --bin LyAudioMic echo_filter::tests -- --nocapture
+cargo test --release --locked --manifest-path windows-virtual-mic/Cargo.toml --lib echo_filter::tests -- --nocapture
 ```
 
 AI 测试使用 NumPy、SciPy 和 Windows 离线语音。可分别运行独立降噪和双人讲话用例。
 
 ```powershell
 python scripts/test_ai_denoise.py desktop/build/windows/x64/runner/Release/LyAudioMic.exe --language zh
-python scripts/test-speaker-echo.py desktop/build/windows/x64/runner/Release --speaker "Steam Streaming Speakers" --speech-with-ai --sample-dir desktop/build/ai-speech-comparison
+python scripts/test-speaker-echo.py desktop/build/windows/x64/runner/Release --speaker "Steam Streaming Speakers" --backend speex --speech-with-ai --sample-dir desktop/build/ai-speech-comparison
 ```
 
 设备回环测试脚本需要 NumPy、sounddevice 和一个明确指定的测试播放端点。它将合成参考播放到该端点，再模拟手机发送含延迟直达声、反射声和独立近端声的 PCM，通过已打包的接收器比较开关前后的输出。暂停用例（`--pauses`）在同一手机会话中播放两轮信号，经 TCP 输入模拟回声，从本机 USB/IP 读回处理后的样本。每轮检查 200 ms、280 ms 短暂停顿中的延迟回声，将播放流关闭 1.6 秒以检查近端原声逐样点直通，然后验证下一轮的回声消除恢复。脚本使用免驱动诊断模式。

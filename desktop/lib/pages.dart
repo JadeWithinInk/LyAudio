@@ -282,6 +282,10 @@ class _MicrophoneProcessing extends StatelessWidget {
       'default': '跟随系统默认播放设备',
       for (final e in desk.host?.endpoints ?? const <Endpoint>[]) e.id: e.name,
     };
+    const backends = {
+      AecBackend.sonora: 'Sonora（双参考）',
+      AecBackend.speex: 'Speex（单参考）',
+    };
     final status = switch (desk.echoState) {
       EchoState.active => ('正在消除回声', steel.ok),
       EchoState.waiting => ('等待播放参考信号', steel.cyan),
@@ -312,6 +316,19 @@ class _MicrophoneProcessing extends StatelessWidget {
             ],
           ),
           if (desk.echoCancellation) ...[
+            Padding(
+              padding: const EdgeInsets.only(left: 27),
+              child: ChoiceField<AecBackend>(
+                label: '回声消除算法',
+                current: backends[desk.aecBackend]!,
+                selected: desk.aecBackend,
+                options: backends,
+                onPicked: desk.canConfigureMicrophone
+                    ? (backend) => desk.configure(backend: backend)
+                    : null,
+                inline: true,
+              ),
+            ),
             if (desk.canConfigureMicrophone)
               Padding(
                 padding: const EdgeInsets.only(left: 27),

@@ -65,6 +65,7 @@ fn events_follow_handshake_amplitude_idle_disconnect_and_parent_exit() {
     let mut backend = Backend::spawn(command().arg("--no-attach"));
     let ready = backend.expect("ready");
     assert!(ready["port"].is_null());
+    assert!(ready["aecBackend"].is_null());
     assert!(ready["usbPort"].as_u64().unwrap() > 0);
     let address = ready["address"].as_str().unwrap();
     let mut bad = TcpStream::connect(address).unwrap();
@@ -167,27 +168,37 @@ fn attached_backend_reports_ready_and_detaches_only_its_own_port() {
 }
 #[test]
 fn unavailable_aec_endpoint_preserves_phone_audio() {
-    let mut backend = Backend::spawn(command().args([
-        "--no-attach",
-        "--aec-device",
-        "missing-LyAudio-test-endpoint",
-    ]));
-    let ready = backend.expect("ready");
-    let mut phone = TcpStream::connect(ready["address"].as_str().unwrap()).unwrap();
-    phone.write_all(b"ASMIC001").unwrap();
-    let mut ack = [0];
-    phone.read_exact(&mut ack).unwrap();
-    assert_eq!(ack, [1]);
-    backend.expect("connected");
-    if cfg!(windows) {
-        assert_eq!(backend.expect("aec")["state"], "waiting");
+    for selected in ["sonora", "speex"] {
+        let mut cmd = command();
+        cmd.args([
+            "--no-attach",
+            "--aec-device",
+            "missing-LyAudio-test-endpoint",
+        ]);
+        if selected == "speex" {
+            cmd.args(["--aec-backend", selected]);
+        }
+        let mut backend = Backend::spawn(&mut cmd);
+        let ready = backend.expect("ready");
+        assert_eq!(ready["aecBackend"], selected);
+        let mut phone = TcpStream::connect(ready["address"].as_str().unwrap()).unwrap();
+        phone.write_all(b"ASMIC001").unwrap();
+        let mut ack = [0];
+        phone.read_exact(&mut ack).unwrap();
+        assert_eq!(ack, [1]);
+        backend.expect("connected");
+        if cfg!(windows) {
+            assert_eq!(backend.expect("aec")["state"], "waiting");
+        }
+        phone.write_all(&8192i16.to_le_bytes().repeat(480)).unwrap();
+        let status = backend.expect("aec");
+        assert_eq!(status["state"], "bypass");
+        assert!(status["message"].as_str().unwrap().contains(selected));
+        let until = Instant::now() + Duration::from_secs(3);
+        while backend.expect("level")["peak"] != 0.25 {
+            assert!(Instant::now() < until);
+        }
+        drop(backend.child.stdin.take());
+        assert!(backend.child.wait().unwrap().success());
     }
-    phone.write_all(&8192i16.to_le_bytes().repeat(480)).unwrap();
-    assert_eq!(backend.expect("aec")["state"], "bypass");
-    let until = Instant::now() + Duration::from_secs(3);
-    while backend.expect("level")["peak"] != 0.25 {
-        assert!(Instant::now() < until);
-    }
-    drop(backend.child.stdin.take());
-    assert!(backend.child.wait().unwrap().success());
 }

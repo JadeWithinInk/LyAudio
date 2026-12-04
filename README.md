@@ -4,7 +4,7 @@ LyAudio 通过局域网连接 Android 手机与 Windows。Android 和 Windows �
 
 ## Windows 桌面端
 
-在 Windows x64 上准备 Flutter 3.47.8、Visual Studio C++ 桌面开发工具（含 CMake）和 Rust 1.88 或更高版本。在仓库根目录运行：
+在 Windows x64 上准备 Flutter 3.47.8、Visual Studio C++ 桌面开发工具（含 CMake）和 Rust 1.91 或更高版本。在仓库根目录运行：
 
 ```powershell
 .\scripts\build-windows-desktop.ps1
@@ -17,7 +17,7 @@ LyAudio 通过局域网连接 Android 手机与 Windows。Android 和 Windows �
 - **电脑声音**　选择系统默认输出或指定扬声器，启动发送。在手机端选中该电脑，打开「电脑声音」并点「开始收听」。
 - **设置**　可以更换网卡、调整电脑声音端口和切换深浅主题。使用同一受信任网络，默认手机麦克风端口是 TCP 65529，电脑声音端口是 65530。
 
-手机靠近外放音响时，在 Windows「手机麦克风」页选择实际发声的参考设备。回声消除使用该设备的播放参考，默认开启。需要压低风扇等背景声时，可另外打开「AI 语音降噪」。两项都在电脑本地处理，已有 Android 客户端可以直接使用。[回声消除方案与测试](docs/speaker-echo-cancellation.md)
+手机靠近外放音响时，在 Windows「手机麦克风」页选择实际发声的参考音响。回声消除默认使用 Sonora，将同一音响的左右声道分别作为参考，以消除游戏音乐、对白和音效。要与 Speex 对比，先停止接收，切换算法后重新启动。键盘和鼠标声可以另外打开「AI 语音降噪」来压低。两项都在电脑本地处理，已有 Android 客户端可以直接使用。[回声消除方案与测试](docs/speaker-echo-cancellation.md)
 
 ## Android 手机端
 

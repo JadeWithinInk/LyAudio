@@ -39,11 +39,11 @@ def signals():
     return np.column_stack((far, far)), np.rint(32767 * mic).astype("<i2")
 
 
-def one_run(bundle, endpoint, device, render, microphone, enabled):
+def one_run(bundle, endpoint, device, render, microphone, enabled, backend):
     args = [str(bundle / "LyAudioMic.exe"), "start", "--no-attach", "--bind", "127.0.0.1:0",
             "--events-json", "--stop-on-stdin-close"]
     if enabled:
-        args += ["--aec-device", endpoint]
+        args += ["--aec-device", endpoint, "--aec-backend", backend]
     events = []
     ready = queue.Queue()
     with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8") as proc:
@@ -153,7 +153,7 @@ def collect(bundle, device, flags, segments):
             return reading.result(timeout=5)
 
 
-def test_pauses(bundle, endpoint, device):
+def test_pauses(bundle, endpoint, device, backend):
     from test_ai_denoise import align
 
     idle_frames = 160
@@ -171,7 +171,7 @@ def test_pauses(bundle, endpoint, device):
         mic[20 * FRAME:] = (14745 * far[:-20 * FRAME]).astype("<i2")
         segments.extend([(np.column_stack((far, far)), mic), (None, probe)])
 
-    captured = collect(bundle, device, ["--aec-device", endpoint], segments)
+    captured = collect(bundle, device, ["--aec-device", endpoint, "--aec-backend", backend], segments)
     offset = 0
     for burst, idle in zip(segments[::2], segments[1::2]):
         _, mic = burst
@@ -203,7 +203,7 @@ def test_pauses(bundle, endpoint, device):
         offset += len(mic) + len(probe)
 
 
-def test_speech(bundle, endpoint, device, sample_dir):
+def test_speech(bundle, endpoint, device, sample_dir, backend):
     from scipy import signal
     from scipy.io import wavfile
     from test_ai_denoise import align, measures, rms, synthesize
@@ -227,7 +227,7 @@ def test_speech(bundle, endpoint, device, sample_dir):
     mic = np.clip(np.rint(near + echo + fan), -32768, 32767).astype("<i2")
     stereo = np.column_stack((far, far)).astype("float32")
 
-    aec = ["--aec-device", endpoint]
+    aec = ["--aec-device", endpoint, "--aec-backend", backend]
     segments = [(stereo, mic)]
     outputs = {"original": mic, "aec": collect(bundle, device, aec, segments),
                "aec-ai": collect(bundle, device, [*aec, "--ai-denoise"], segments)}
@@ -256,6 +256,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--speaker", required=True, help="Unique substring of a test output's name")
+    parser.add_argument("--backend", choices=("sonora", "speex"), default="sonora")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--pauses", action="store_true", help="Test delayed echo, idle bypass and playback restart")
     mode.add_argument("--speech-with-ai", action="store_true", help="Test spoken double-talk and fan noise")
@@ -272,13 +273,13 @@ def main():
     if len(ports) != 1:
         parser.error("Cannot identify the same stereo WASAPI test output")
     if args.pauses:
-        test_pauses(bundle, endpoints[0]["id"], ports[0])
+        test_pauses(bundle, endpoints[0]["id"], ports[0], args.backend)
         return
     if args.speech_with_ai:
-        test_speech(bundle, endpoints[0]["id"], ports[0], args.sample_dir)
+        test_speech(bundle, endpoints[0]["id"], ports[0], args.sample_dir, args.backend)
         return
     audio, microphone = signals()
-    off, on = [one_run(bundle, endpoints[0]["id"], ports[0], audio, microphone, enabled)
+    off, on = [one_run(bundle, endpoints[0]["id"], ports[0], audio, microphone, enabled, args.backend)
                for enabled in (False, True)]
     gain = 20 * np.log10(np.maximum(on, 1e-7) / np.maximum(off, 1e-7))
     print(f"Output median peak change in dB: echo {gain[0]:.1f}, double-talk {gain[1]:.1f}, near only {gain[2]:.1f}")
