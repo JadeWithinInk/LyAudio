@@ -50,7 +50,7 @@ jobs:
           cache: true
       - uses: lukka/run-vcpkg@v11
         with:
-          vcpkgGitCommitId: 10b7a178346f3f0abef60cecd5130e295afd8da4
+          vcpkgGitCommitId: 866e9e258a76437074a5cf02d4c2d71b53bff2f8
       - name: Test native microphone
         run: cargo test --locked --manifest-path windows-virtual-mic/Cargo.toml
       - name: Build desktop and native engines
