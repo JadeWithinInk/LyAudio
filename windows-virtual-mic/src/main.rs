@@ -1,4 +1,4 @@
-use lyaudio_virtual_mic::{aec::AecBackend, devices, events};
+use lyaudio_virtual_mic::{aec::AecBackend, denoiser::DenoiseStrength, devices, events};
 mod echo;
 mod phone;
 mod processing;
@@ -19,7 +19,7 @@ use usbip_audio::{usbip_exe, MonotonicClock, Server};
 
 const NAME: &str = "LyAudio Microphone";
 const BUS_ID: &str = "1-1";
-const USAGE: &str = "LyAudioMic devices\nLyAudioMic start [--bind IPv4:PORT] [--aec-device default|ENDPOINT_ID] [--aec-backend sonora|speex] [--ai-denoise]\nAEC: either AEC option enables cancellation; defaults to Sonora and the default playback endpoint.\nLyAudioMic tone\nSession options: --events-json, --stop-on-stdin-close, --no-attach (USB/IP diagnostics).";
+const USAGE: &str = "LyAudioMic devices\nLyAudioMic start [--bind IPv4:PORT] [--aec-device default|ENDPOINT_ID] [--aec-backend sonora|speex] [--ai-denoise | --strong-denoise]\nAEC: either AEC option enables cancellation; defaults to Sonora and the default playback endpoint.\nLyAudioMic tone\nSession options: --events-json, --stop-on-stdin-close, --no-attach (USB/IP diagnostics).";
 
 #[derive(PartialEq)]
 enum Mode {
@@ -33,7 +33,7 @@ struct Options {
     attach: bool,
     aec_device: Option<String>,
     aec_backend: AecBackend,
-    ai_denoise: bool,
+    denoise: Option<DenoiseStrength>,
     stop_on_stdin_close: bool,
 }
 
@@ -50,7 +50,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, St
         attach: true,
         aec_device: None,
         aec_backend: AecBackend::default(),
-        ai_denoise: false,
+        denoise: None,
         stop_on_stdin_close: false,
     };
     while let Some(arg) = args.next() {
@@ -58,7 +58,12 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, St
             "--no-attach" => opts.attach = false,
             "--stop-on-stdin-close" => opts.stop_on_stdin_close = true,
             "--events-json" => {}
-            "--ai-denoise" if opts.mode == Mode::Phone => opts.ai_denoise = true,
+            "--ai-denoise" if opts.mode == Mode::Phone => {
+                opts.denoise.get_or_insert(DenoiseStrength::Standard);
+            }
+            "--strong-denoise" if opts.mode == Mode::Phone => {
+                opts.denoise = Some(DenoiseStrength::Strong);
+            }
             "--aec-device" if opts.mode == Mode::Phone => {
                 let device = args
                     .next()
@@ -192,7 +197,7 @@ fn run(opts: Options, events: &Events, stop: Arc<AtomicBool>) -> Result<(), Stri
         }
     }
     let capture = if let (Some(listener), Source::Phone(queue)) = (listener, source.as_ref()) {
-        phone::receive(listener, queue, events, aec, opts.ai_denoise, stopping)
+        phone::receive(listener, queue, events, aec, opts.denoise, stopping)
             .map_err(|e| format!("phone input: {e}"))
     } else {
         while !stopping() {
@@ -323,14 +328,25 @@ mod tests {
     fn defaults_to_loopback_requires_explicit_lan_ip() {
         let parse = |s: &str| options(s.split_whitespace().map(str::to_string));
         let phone = parse("start").unwrap().unwrap();
-        assert!(phone.bind.ip().is_loopback() && phone.attach && !phone.ai_denoise);
+        assert!(phone.bind.ip().is_loopback() && phone.attach && phone.denoise.is_none());
         assert!(!parse("tone --no-attach").unwrap().unwrap().attach);
         assert!(parse("tone --ai-denoise").is_err());
-        assert!(parse("start --ai-denoise").unwrap().unwrap().ai_denoise);
+        assert!(parse("tone --strong-denoise").is_err());
+        for args in [
+            "start --strong-denoise",
+            "start --strong-denoise --ai-denoise",
+            "start --ai-denoise --strong-denoise",
+        ] {
+            assert_eq!(
+                parse(args).unwrap().unwrap().denoise,
+                Some(DenoiseStrength::Strong)
+            );
+        }
         let both = parse("start --aec-device default --ai-denoise")
             .unwrap()
             .unwrap();
-        assert!(both.ai_denoise && both.aec_device.as_deref() == Some("default"));
+        assert_eq!(both.denoise, Some(DenoiseStrength::Standard));
+        assert_eq!(both.aec_device.as_deref(), Some("default"));
         assert!(parse("tone --bind 192.168.1.2:65529").is_err());
         assert!(parse("start --bind 0.0.0.0:65529").is_err());
         let lan = parse("start --bind 192.168.1.2:65529").unwrap().unwrap();

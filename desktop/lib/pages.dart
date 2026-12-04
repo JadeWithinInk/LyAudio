@@ -286,6 +286,10 @@ class _MicrophoneProcessing extends StatelessWidget {
       AecBackend.sonora: 'Sonora（双参考）',
       AecBackend.speex: 'Speex（单参考）',
     };
+    const strengths = {
+      DenoiseStrength.standard: '标准',
+      DenoiseStrength.strong: '强',
+    };
     final status = switch (desk.echoState) {
       EchoState.active => ('正在消除回声', steel.ok),
       EchoState.waiting => ('等待播放参考信号', steel.cyan),
@@ -377,6 +381,20 @@ class _MicrophoneProcessing extends StatelessWidget {
               ),
             ],
           ),
+          if (desk.aiDenoise)
+            Padding(
+              padding: const EdgeInsets.only(left: 27),
+              child: ChoiceField<DenoiseStrength>(
+                label: '降噪强度',
+                current: strengths[desk.denoiseStrength]!,
+                selected: desk.denoiseStrength,
+                options: strengths,
+                onPicked: desk.canConfigureMicrophone
+                    ? (strength) => desk.configure(strength: strength)
+                    : null,
+                inline: true,
+              ),
+            ),
         ],
       ),
     );

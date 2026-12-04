@@ -30,6 +30,7 @@ class DeskController extends ChangeNotifier {
   bool echoCancellation = true;
   AecBackend aecBackend = AecBackend.sonora;
   bool aiDenoise = false;
+  DenoiseStrength denoiseStrength = DenoiseStrength.standard;
   String echoReference = 'default', echoMessage = '';
   EchoState? echoState;
   bool get canConfigureMicrophone => !mic.busy && !externalMic;
@@ -62,6 +63,11 @@ class DeskController extends ChangeNotifier {
               .firstOrNull ??
           AecBackend.sonora;
       aiDenoise = saved['aiDenoise'] == true;
+      denoiseStrength =
+          DenoiseStrength.values
+              .where((value) => value.name == saved['denoiseStrength'])
+              .firstOrNull ??
+          DenoiseStrength.standard;
       if (saved['port'] is int && validPort(saved['port'])) {
         port = saved['port'];
       }
@@ -129,6 +135,7 @@ class DeskController extends ChangeNotifier {
     bool? cancelEcho,
     AecBackend? backend,
     bool? denoise,
+    DenoiseStrength? strength,
     String? referenceDevice,
     int? serverPort,
     bool? lightTheme,
@@ -146,6 +153,7 @@ class DeskController extends ChangeNotifier {
       if (cancelEcho != null) echoCancellation = cancelEcho;
       if (backend != null) aecBackend = backend;
       if (denoise != null) aiDenoise = denoise;
+      if (strength != null) denoiseStrength = strength;
       if (referenceDevice != null && referenceDevice.isNotEmpty) {
         echoReference = referenceDevice;
       }
@@ -161,6 +169,7 @@ class DeskController extends ChangeNotifier {
       'echoCancellation': echoCancellation,
       'aecBackend': aecBackend.name,
       'aiDenoise': aiDenoise,
+      'denoiseStrength': denoiseStrength.name,
       'echoReference': echoReference,
       'port': port,
       'light': light,
@@ -213,7 +222,9 @@ class DeskController extends ChangeNotifier {
             ? echoReference
             : null,
         aecBackend: aecBackend,
-        aiDenoise: route == RouteKind.microphone && aiDenoise,
+        denoise: route == RouteKind.microphone && aiDenoise
+            ? denoiseStrength
+            : null,
       );
       state.process = process;
       unawaited(_watch(route, state, process));

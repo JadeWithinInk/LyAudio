@@ -1,6 +1,6 @@
 use crate::{echo::EchoSession, events::Events, source::PcmQueue};
-use lyaudio_virtual_mic::denoiser::NeuralDenoiser;
 pub use lyaudio_virtual_mic::denoiser::SAMPLES;
+use lyaudio_virtual_mic::denoiser::{DenoiseStrength, NeuralDenoiser};
 use std::sync::Mutex;
 
 struct Frames {
@@ -37,11 +37,11 @@ pub struct MicProcessing {
 }
 
 impl MicProcessing {
-    pub fn new(echo: Option<EchoSession>, ai_denoise: bool) -> Self {
+    pub fn new(echo: Option<EchoSession>, denoise: Option<DenoiseStrength>) -> Self {
         Self {
             frames: Frames::new(),
             echo,
-            denoiser: ai_denoise.then(NeuralDenoiser::default),
+            denoiser: denoise.map(NeuralDenoiser::new),
         }
     }
 
@@ -158,15 +158,33 @@ mod tests {
                 .map(|s| (s >> 16) as i16)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(read(false, 71), samples);
-        let mut expected = samples.clone();
-        let mut model = NeuralDenoiser::default();
-        for frame in expected.as_chunks_mut::<SAMPLES>().0 {
-            model.process(frame);
+        assert_eq!(read(None, 71), samples);
+        for strength in [DenoiseStrength::Standard, DenoiseStrength::Strong] {
+            let mut model = DenoiseState::new();
+            let mut previous = [0.0; SAMPLES];
+            let mut expected = vec![0; sample_count];
+            for (input, output) in samples
+                .as_chunks::<SAMPLES>()
+                .0
+                .iter()
+                .zip(expected.as_chunks_mut::<SAMPLES>().0)
+            {
+                let input = input.map(f32::from);
+                let mut wet = [0.0; SAMPLES];
+                model.process_frame(&mut wet, &input);
+                for i in 0..SAMPLES {
+                    output[i] = match strength {
+                        DenoiseStrength::Standard => {
+                            (0.80 * wet[i] + 0.20 * previous[i]).round() as i16
+                        }
+                        DenoiseStrength::Strong => wet[i].round() as i16,
+                    };
+                }
+                previous = input;
+            }
+            assert_eq!(read(Some(strength), 73), expected);
+            assert_eq!(read(Some(strength), bytes.len()), expected);
         }
-        expected[4 * SAMPLES..].fill(0);
-        assert_eq!(read(true, 73), expected);
-        assert_eq!(read(true, bytes.len()), expected);
     }
 
     #[test]

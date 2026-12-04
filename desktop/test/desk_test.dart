@@ -51,7 +51,7 @@ class FakeRuntime implements DesktopRuntime {
   @override
   void stopDiscovery() => discoveryClosed = true;
   final processes = <RouteKind, FakeChild>{};
-  final launches = <(RouteKind, String, String?, bool)>[];
+  final launches = <(RouteKind, String, String?, DenoiseStrength?)>[];
   final backends = <AecBackend>[];
   Map<String, dynamic> saved = {};
   @override
@@ -82,10 +82,10 @@ class FakeRuntime implements DesktopRuntime {
     String endpoint, {
     String? echoReference,
     AecBackend aecBackend = AecBackend.sonora,
-    bool aiDenoise = false,
+    DenoiseStrength? denoise,
   }) async {
     final child = FakeChild();
-    launches.add((route, endpoint, echoReference, aiDenoise));
+    launches.add((route, endpoint, echoReference, denoise));
     backends.add(aecBackend);
     processes[route] = child;
     return child;
@@ -167,7 +167,7 @@ void main() {
         RouteKind.microphone,
         'device1',
         'default',
-        false,
+        null,
       ));
       desk.configure(
         cancelEcho: false,
@@ -185,7 +185,7 @@ void main() {
         backend: AecBackend.speex,
       );
       await desk.start(RouteKind.microphone);
-      expect(rt.launches.last, (RouteKind.microphone, 'device1', null, false));
+      expect(rt.launches.last, (RouteKind.microphone, 'device1', null, null));
       await desk.shutdown();
       final reopened = DeskController(rt);
       await reopened.initialize();
@@ -201,7 +201,7 @@ void main() {
         RouteKind.microphone,
         'device1',
         'unplugged-device',
-        false,
+        null,
       ));
       await reopened.shutdown();
     },
@@ -209,7 +209,7 @@ void main() {
 
   test('AI noise suppression is independent of echo cancellation and only reaches the receiver', () {
     for (final reference in [null, 'default']) {
-      for (final denoise in [false, true]) {
+      for (final denoise in [null, ...DenoiseStrength.values]) {
         for (final route in RouteKind.values) {
           final args = WindowsRuntime.engineArguments(
             route,
@@ -217,11 +217,16 @@ void main() {
             65530,
             'default',
             echoReference: reference,
-            aiDenoise: denoise,
+            denoise: denoise,
           );
           expect(
             args.contains('--ai-denoise'),
-            route == RouteKind.microphone && denoise,
+            route == RouteKind.microphone &&
+                denoise == DenoiseStrength.standard,
+          );
+          expect(
+            args.contains('--strong-denoise'),
+            route == RouteKind.microphone && denoise == DenoiseStrength.strong,
           );
           expect(
             args.contains('--aec-device'),
@@ -237,28 +242,50 @@ void main() {
     final desk = DeskController(rt);
     await desk.initialize();
     expect(desk.aiDenoise, isFalse);
+    expect(desk.denoiseStrength, DenoiseStrength.standard);
     rt.external = true;
     await desk.refresh();
-    desk.configure(denoise: true);
+    desk.configure(denoise: true, strength: DenoiseStrength.strong);
     expect(desk.aiDenoise, isFalse);
+    expect(desk.denoiseStrength, DenoiseStrength.standard);
     rt.external = false;
     await desk.refresh();
-    desk.configure(denoise: true);
+    desk.configure(denoise: true, strength: DenoiseStrength.strong);
     await desk.start(RouteKind.microphone);
-    expect(rt.launches.last, (RouteKind.microphone, 'default', null, true));
-    desk.configure(denoise: false);
+    expect(rt.launches.last, (
+      RouteKind.microphone,
+      'default',
+      null,
+      DenoiseStrength.strong,
+    ));
+    desk.configure(denoise: false, strength: DenoiseStrength.standard);
     expect(desk.aiDenoise, isTrue);
+    expect(desk.denoiseStrength, DenoiseStrength.strong);
     await desk.start(RouteKind.computer);
-    expect(rt.launches.last, (RouteKind.computer, 'default', null, false));
+    expect(rt.launches.last, (RouteKind.computer, 'default', null, null));
     await desk.shutdown();
     final reopened = DeskController(rt);
     await reopened.initialize();
     expect(reopened.aiDenoise, isTrue);
+    expect(reopened.denoiseStrength, DenoiseStrength.strong);
     expect(reopened.echoCancellation, isFalse);
     reopened.configure(denoise: false);
     await reopened.shutdown();
     expect(rt.saved['aiDenoise'], isFalse);
+    expect(rt.saved['denoiseStrength'], 'strong');
   });
+
+  test(
+    'existing enabled denoise settings launch with standard strength',
+    () async {
+      final rt = FakeRuntime()..saved = {'aiDenoise': true};
+      final desk = DeskController(rt);
+      await desk.initialize();
+      await desk.start(RouteKind.microphone);
+      expect(rt.launches.last.$4, DenoiseStrength.standard);
+      await desk.shutdown();
+    },
+  );
 
   test('AEC status comes only from its receiver, bypass leaves audio streaming, exit clears status', () async {
     final rt = FakeRuntime();
@@ -331,11 +358,20 @@ void main() {
       final echo = toggle('消除电脑音响回声'), denoise = toggle('AI 语音降噪');
       expect(tester.widget<Switch>(echo).value, isTrue);
       expect(tester.widget<Switch>(denoise).value, isFalse);
+      expect(find.text('降噪强度'), findsNothing);
       await tester.ensureVisible(denoise);
       await tester.tap(denoise);
       await tester.pumpAndSettle();
       expect(desk.aiDenoise, isTrue);
       expect(desk.echoCancellation, isTrue);
+      await tester.ensureVisible(find.text('标准'));
+      await tester.tap(find.text('标准'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<DenoiseStrength>, '强'),
+      );
+      await tester.pumpAndSettle();
+      expect(desk.denoiseStrength, DenoiseStrength.strong);
       await tester.ensureVisible(find.text('跟随系统默认播放设备'));
       await tester.tap(find.text('跟随系统默认播放设备'));
       await tester.pumpAndSettle();
@@ -358,6 +394,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<Switch>(echo).onChanged, isNull);
       expect(tester.widget<Switch>(denoise).onChanged, isNull);
+      expect(
+        tester
+            .widget<PopupMenuButton<DenoiseStrength>>(
+              find.byType(PopupMenuButton<DenoiseStrength>),
+            )
+            .enabled,
+        isFalse,
+      );
+      expect(rt.launches.last.$4, DenoiseStrength.strong);
       expect(
         tester
             .widget<PopupMenuButton<AecBackend>>(
