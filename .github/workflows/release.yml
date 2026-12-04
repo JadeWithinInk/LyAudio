@@ -5,10 +5,6 @@ on:
     paths:
       - desktop/**
       - windows-virtual-mic/**
-      - windows-aec/**
-      - server-core/src/aec/**
-      - server-core/tests/aec*.py
-      - server-core/tests/echo_filter.cpp
       - protos/**
       - scripts/build-windows-*.ps1
       - .github/workflows/release.yml
@@ -48,24 +44,20 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-      - uses: lukka/run-vcpkg@v11
-        with:
-          vcpkgGitCommitId: 866e9e258a76437074a5cf02d4c2d71b53bff2f8
-      - name: Test native microphone
+      - name: Test native audio engines
         run: cargo test --locked --manifest-path windows-virtual-mic/Cargo.toml
       - name: Build desktop and native engines
-        env:
-          VCPKG_BINARY_SOURCES: 'clear;default,readwrite'
         run: ./scripts/build-windows-desktop.ps1
       - name: Package complete Windows bundle
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           $bundle = 'desktop/build/windows/x64/runner/Release'
-          $required = @('LyAudio.exe', 'LyAudioMic.exe', 'LyAudioSender.exe', 'lyaudio_aec.dll', 'flutter_windows.dll', 'data/app.so', 'data/icudtl.dat', 'data/flutter_assets', 'licenses/LyAudio.txt')
+          $required = @('LyAudio.exe', 'LyAudioMic.exe', 'LyAudioSender.exe', 'flutter_windows.dll', 'data/app.so', 'data/icudtl.dat', 'data/flutter_assets', 'licenses/LyAudio.txt', 'licenses/SpeexDSP/COPYING', 'licenses/SpeexDSP/NOTICE')
           foreach ($item in $required) {
             if (!(Test-Path -LiteralPath (Join-Path $bundle $item))) { throw "Missing $item" }
           }
+          if (Test-Path -LiteralPath (Join-Path $bundle 'lyaudio_aec.dll')) { throw 'Stale AEC DLL in the release bundle' }
           Compress-Archive -Path "$bundle/*" -DestinationPath "LyAudio-$env:VERSION-windows-x64.zip"
       - uses: actions/upload-artifact@v4
         with:
