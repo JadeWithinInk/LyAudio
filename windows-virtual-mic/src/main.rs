@@ -1,3 +1,4 @@
+mod devices;
 mod echo;
 mod events;
 mod phone;
@@ -38,16 +39,17 @@ struct Options {
 }
 
 fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-    let mode = match args.next().as_deref() {
+    let command = args.next();
+    let mode = match command.as_deref() {
         Some("tone") => Mode::Tone,
-        Some("phone") => Mode::Phone,
+        Some("phone" | "start") => Mode::Phone,
         Some("--help" | "-h") => return Ok(None),
         _ => return Err(USAGE.into()),
     };
     let mut opts = Options {
         mode,
         bind: SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 65529),
-        attach: false,
+        attach: command.as_deref() == Some("start"),
         stop_file: None,
         aec_device: None,
         ai_denoise: false,
@@ -236,6 +238,18 @@ fn run(opts: Options, events: &Events, stop: Arc<AtomicBool>) -> Result<(), Stri
 
 fn main() -> std::process::ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args == ["devices"] {
+        return match devices::list() {
+            Ok(devices) => {
+                println!("{devices}");
+                std::process::ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let (events, writer) = Events::create(args.iter().any(|a| a == "--events-json"), stop.clone());
     let result = options(args.into_iter()).and_then(|opts| match opts {

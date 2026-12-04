@@ -172,7 +172,7 @@ class DeskController extends ChangeNotifier {
     if (info == null) return '正在检测本机环境';
     if (address.isEmpty) return '没有可用的 IPv4 地址';
     if (route == RouteKind.computer) {
-      if (!info.server) return '缺少发送引擎 as-cmd.exe';
+      if (!info.server) return '缺少电脑声音发送引擎';
       if (endpoint != 'default' &&
           !info.endpoints.any((e) => e.id == endpoint)) {
         return '原音频设备不可用，请重新选择。';
@@ -180,7 +180,7 @@ class DeskController extends ChangeNotifier {
       return null;
     }
     if (externalMic) return '已有其他接收器正在运行';
-    if (!info.mic) return '缺少接收引擎 LyAudioMic.exe';
+    if (!info.mic) return '缺少手机麦克风接收引擎';
     if (!info.usbClient || !info.driver) return '缺少 USB/IP 客户端或虚拟总线驱动';
     return null;
   }
@@ -271,10 +271,8 @@ class DeskController extends ChangeNotifier {
     if (closing || state.phase == Phase.stopping) return;
     final micRoute = route == RouteKind.microphone;
     switch (data['event']) {
-      case 'listening':
-        if (!micRoute) state.phase = Phase.listening;
       case 'ready':
-        if (micRoute) state.phase = Phase.listening;
+        state.phase = Phase.listening;
       case 'aec':
         if (!micRoute || !echoCancellation) return;
         final reported = EchoState.values
@@ -284,10 +282,10 @@ class DeskController extends ChangeNotifier {
         echoState = reported;
         echoMessage = data['message'] is String ? data['message'] : '';
       case 'connected':
-        final peer = micRoute ? data['peer'] : _pcPeer(data);
+        final peer = data['peer'];
         if (peer is String && peer.isNotEmpty) state.peers.add(peer);
       case 'disconnected':
-        final peer = micRoute ? data['peer'] : _pcPeer(data);
+        final peer = data['peer'];
         state.peers.remove(peer);
         if (micRoute && state.peers.isEmpty) {
           state.peak.value = null;
@@ -310,11 +308,6 @@ class DeskController extends ChangeNotifier {
     }
     notifyListeners();
   }
-
-  String? _pcPeer(Map<String, dynamic> data) =>
-      data['address'] is String && data['port'] is int
-      ? "${data['address']}:${data['port']}"
-      : null;
 
   Future<void> stop(RouteKind route) async {
     final state = session(route);

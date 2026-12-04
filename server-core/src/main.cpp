@@ -15,6 +15,13 @@ using string = std::string;
 
 int main(int argc, char* argv[])
 {
+    const bool desktop_session = argc > 1 && std::string_view(argv[1]) == "start";
+    const bool desktop_devices = argc == 2 && std::string_view(argv[1]) == "devices";
+    if (desktop_session || desktop_devices) {
+        argv[1] = argv[0];
+        ++argv;
+        --argc;
+    }
     auto default_address = network_manager::get_default_address();
 
     std::string help_string = "Example:\n";
@@ -24,6 +31,8 @@ int main(int argc, char* argv[])
     help_string += fmt::format("  {} -l\n", AUDIO_SHARE_BIN_NAME);
     help_string += fmt::format("  {} --list-encoding\n", AUDIO_SHARE_BIN_NAME);
     cxxopts::Options options(AUDIO_SHARE_BIN_NAME, help_string);
+    auto bind_value = cxxopts::value<string>();
+    if (!desktop_session) bind_value->implicit_value(default_address);
 
     // clang-format off
     options.add_options()
@@ -31,8 +40,9 @@ int main(int argc, char* argv[])
         ("l,list-endpoint", "List available endpoints")
         ("list-endpoint-json", "List available playback endpoints as UTF-8 JSON")
         ("events", "Write newline-delimited JSON session events to stdout and diagnostics to stderr")
+        ("events-json", "Write desktop session events as newline-delimited JSON")
         ("stop-on-stdin-close", "Stop when the parent closes standard input")
-        ("b,bind", "The server bind address. If not set, will use default", cxxopts::value<string>()->implicit_value(default_address), "[host][:<port>]")
+        ("b,bind", "The server bind address. If not set, will use default", bind_value, "[host][:<port>]")
         ("e,endpoint", "Specify the endpoint id. If not set or set \"default\", will use default", cxxopts::value<string>()->default_value("default"), "[endpoint]")
         ("encoding", "Specify the capture encoding. If not set or set \"default\", will use default", cxxopts::value<audio_manager::encoding_t>()->default_value("default"), "[encoding]")
         ("list-encoding", "List available encoding")
@@ -55,8 +65,9 @@ int main(int argc, char* argv[])
             return EXIT_SUCCESS;
         }
 
-        const bool json_endpoints = result.count("list-endpoint-json");
-        const bool events = result.count("events");
+        const bool json_endpoints = desktop_devices || result.count("list-endpoint-json");
+        const bool desktop_events = result.count("events-json");
+        const bool events = desktop_events || result.count("events");
         if (json_endpoints || events) {
             spdlog::set_default_logger(spdlog::stderr_logger_mt("sender"));
         }
@@ -128,7 +139,18 @@ int main(int argc, char* argv[])
 
             network_manager::event_callback on_event;
             if (events) {
-                on_event = [](const char* event, const string& address, uint16_t port) {
+                on_event = [desktop_events](const char* event, const string& address, uint16_t port) {
+                    if (desktop_events) {
+                        auto data = nlohmann::json{{"event", event}};
+                        if (std::string_view(event) == "listening") {
+                            data["event"] = "ready";
+                            data["address"] = fmt::format("{}:{}", address, port);
+                        } else {
+                            data["peer"] = fmt::format("{}:{}", address, port);
+                        }
+                        std::cout << data.dump() << std::endl;
+                        return;
+                    }
                     const char* key = std::string_view(event) == "listening" ? "host" : "address";
                     std::cout << nlohmann::json{{"event", event}, {key, address}, {"port", port}}.dump() << std::endl;
                 };
@@ -156,6 +178,7 @@ int main(int argc, char* argv[])
 
         // no arg
         std::cerr << options.help();
+        if (desktop_session) return EXIT_FAILURE;
     } catch (const cxxopts::exceptions::exception& e) {
         std::cerr << e.what() << '\n'
                   << options.help();

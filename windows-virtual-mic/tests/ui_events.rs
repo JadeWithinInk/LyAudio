@@ -146,10 +146,16 @@ fn attached_backend_reports_ready_and_detaches_only_its_own_port() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
-    let mut cmd = command();
-    cmd.arg("--attach")
-        .env("USBIP_EXE", &exe)
-        .env("LYAUDIO_TEST_COMMANDS", &log);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_LyAudioMic"));
+    cmd.args([
+        "start",
+        "--bind",
+        "127.0.0.1:0",
+        "--events-json",
+        "--stop-on-stdin-close",
+    ])
+    .env("USBIP_EXE", &exe)
+    .env("LYAUDIO_TEST_COMMANDS", &log);
     let mut backend = Backend::spawn(&mut cmd);
     backend.expect("listening");
     let ready = backend.expect("ready");
