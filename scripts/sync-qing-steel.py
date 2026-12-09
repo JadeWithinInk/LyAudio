@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.request import urlopen
 
 REVISION = "5287bd998022483ba87e2002df9126efea0baecb"
-URL = f"https://raw.githubusercontent.com/liangyuR/qing-steel/{REVISION}/tokens.json"
+URL = f"https://raw.githubusercontent.com/JadeWithinInk/qing-steel/{REVISION}/tokens.json"
 OUTPUT = Path(__file__).resolve().parents[1] / "desktop/lib/qing_steel_tokens.dart"
 
 COLOR_ROLES = """
@@ -34,7 +34,7 @@ def color(token):
 
 def generate(tokens):
     lines = [
-        f"// Generated from liangyuR/qing-steel@{REVISION} by scripts/sync-qing-steel.py.",
+        f"// Generated from JadeWithinInk/qing-steel@{REVISION} by scripts/sync-qing-steel.py.",
         "import 'dart:ui';",
         "",
         "typedef QingSteelPalette = ({",

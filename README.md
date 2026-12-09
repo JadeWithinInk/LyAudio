@@ -1,6 +1,6 @@
 # LyAudio
 
-LyAudio 通过局域网连接 Android 手机与 Windows。Android 和 Windows 共用 Flutter 界面。手机可以充当 Windows 的录音设备，也可以播放电脑指定扬声器的声音。界面沿用[青钢 Qing Steel](https://github.com/liangyuR/qing-steel) 的深浅配色、圆角表面和等宽读数。
+LyAudio 通过局域网连接 Android 手机与 Windows。Android 和 Windows 共用 Flutter 界面。手机可以充当 Windows 的录音设备，也可以播放电脑指定扬声器的声音。界面沿用[青钢 Qing Steel](https://github.com/JadeWithinInk/qing-steel) 的深浅配色、圆角表面和等宽读数。
 
 ## Windows 桌面端
 
@@ -34,7 +34,7 @@ flutter build apk --release
 
 ### 共享主题
 
-两端从同一份 [Qing Steel tokens.json](https://github.com/liangyuR/qing-steel/blob/5287bd998022483ba87e2002df9126efea0baecb/tokens.json) 生成 Flutter 常量，共用品牌色、深浅表面、状态色、字体栈、圆角和控件尺寸。生成结果随源码提交，应用启动和正常构建均可离线取用主题。更新上游版本时调整 `scripts/sync-qing-steel.py` 的提交号并重新生成。
+两端从同一份 [Qing Steel tokens.json](https://github.com/JadeWithinInk/qing-steel/blob/5287bd998022483ba87e2002df9126efea0baecb/tokens.json) 生成 Flutter 常量，共用品牌色、深浅表面、状态色、字体栈、圆角和控件尺寸。生成结果随源码提交，应用启动和正常构建均可离线取用主题。更新上游版本时调整 `scripts/sync-qing-steel.py` 的提交号并重新生成。
 
 ```powershell
 python scripts/sync-qing-steel.py --check
@@ -72,9 +72,9 @@ cargo build --release --locked --manifest-path windows-virtual-mic/Cargo.toml
 
 ### 验证范围
 
-[Windows 自动验证](https://github.com/liangyuR/LyAudio/actions/workflows/virtual-mic.yml) 在临时 Windows runner 内安装固定版本驱动，并从操作系统的录音端点录回合成音频。本机 Windows 麦克风测试通过，手机原声和 Windows 端录音经试听正常，用户也验证了腾讯视频。黑盒语音的试麦回放仍有兼容性疑问，长时间运行尚待验证。原型使用共享的 [开发测试标识 1209:0001](https://pid.codes/1209/0001/)，仅供内部测试。正式分发前需要替换为产品有权使用的 USB 标识。
+[Windows 自动验证](https://github.com/JadeWithinInk/LyAudio/actions/workflows/virtual-mic.yml) 在临时 Windows runner 内安装固定版本驱动，并从操作系统的录音端点录回合成音频。本机 Windows 麦克风测试通过，手机原声和 Windows 端录音经试听正常，用户也验证了腾讯视频。黑盒语音的试麦回放仍有兼容性疑问，长时间运行尚待验证。原型使用共享的 [开发测试标识 1209:0001](https://pid.codes/1209/0001/)，仅供内部测试。正式分发前需要替换为产品有权使用的 USB 标识。
 
-Windows Server 2025 的[首次端到端验证](https://github.com/liangyuR/LyAudio/actions/runs/46919826842)枚举到 `Microphone (LyAudio Microphone)`。WASAPI 从该设备录回 1 kHz 测试音；模拟手机的两次 TCP 会话分别录回 660 Hz 和 1230 Hz，断开后的静音检查均通过。整个重连测试使用同一个已打开的录音流。
+Windows Server 2025 的[首次端到端验证](https://github.com/JadeWithinInk/LyAudio/actions/runs/46919826842)枚举到 `Microphone (LyAudio Microphone)`。WASAPI 从该设备录回 1 kHz 测试音；模拟手机的两次 TCP 会话分别录回 660 Hz 和 1230 Hz，断开后的静音检查均通过。整个重连测试使用同一个已打开的录音流。
 
 ## 来源
 

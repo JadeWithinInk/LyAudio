@@ -1,4 +1,4 @@
-// Generated from liangyuR/qing-steel@5287bd998022483ba87e2002df9126efea0baecb by scripts/sync-qing-steel.py.
+// Generated from JadeWithinInk/qing-steel@5287bd998022483ba87e2002df9126efea0baecb by scripts/sync-qing-steel.py.
 import 'dart:ui';
 
 typedef QingSteelPalette = ({
