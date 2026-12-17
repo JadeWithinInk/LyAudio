@@ -1,6 +1,7 @@
 use crate::aec::AecBackend;
 use crate::devices::{endpoint_id, ComApartment};
-use crate::sender::Format;
+use crate::sender::{Encoding, Format};
+use crate::SAMPLE_RATE;
 use std::io;
 use windows::core::{Interface, GUID, HSTRING};
 use windows::Win32::Media::Audio::{
@@ -28,32 +29,28 @@ fn wire_format(wave: WAVEFORMATEX, subtype: Option<GUID>) -> io::Result<Format> 
     let float = tag == WAVE_FORMAT_IEEE_FLOAT || subtype == Some(KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
     let bits = wave.wBitsPerSample;
     let encoding = match (pcm, float, bits) {
-        (true, _, 8) => 2,
-        (true, _, 16) => 3,
-        (true, _, 24) => 4,
-        (true, _, 32) => 5,
-        (_, true, 32) => 1,
+        (true, _, 8) => Encoding::Unsigned8,
+        (true, _, 16) => Encoding::Signed16,
+        (true, _, 24) => Encoding::Signed24,
+        (true, _, 32) => Encoding::Signed32,
+        (_, true, 32) => Encoding::Float32,
         _ => {
             return Err(io::Error::other(format!(
                 "Unsupported WASAPI format (tag {tag}, {bits} bits)"
             )))
         }
     };
-    let channels = wave.nChannels;
-    let rate = wave.nSamplesPerSec;
-    if !(1..=8).contains(&channels)
-        || !(4000..=384000).contains(&rate)
-        || wave.nBlockAlign != wave.nChannels * (bits / 8)
-    {
+    let format = Format {
+        encoding,
+        channels: wave.nChannels,
+        sample_rate: wave.nSamplesPerSec,
+    };
+    if format.frame_bytes().ok() != Some(usize::from(wave.nBlockAlign)) {
         return Err(io::Error::other(
             "Playback device has an unsupported PCM layout",
         ));
     }
-    Ok(Format {
-        encoding,
-        channels: wave.nChannels,
-        sample_rate: wave.nSamplesPerSec,
-    })
+    Ok(format)
 }
 
 pub struct Capture {
@@ -78,8 +75,8 @@ fn reference_format(backend: AecBackend) -> WAVEFORMATEX {
     WAVEFORMATEX {
         wFormatTag: WAVE_FORMAT_PCM as u16,
         nChannels: channels,
-        nSamplesPerSec: 48_000,
-        nAvgBytesPerSec: 96_000 * u32::from(channels),
+        nSamplesPerSec: SAMPLE_RATE,
+        nAvgBytesPerSec: SAMPLE_RATE * 2 * u32::from(channels),
         nBlockAlign: 2 * channels,
         wBitsPerSample: 16,
         cbSize: 0,
@@ -194,8 +191,7 @@ impl Capture {
             }
             let discontinuity = flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0;
             let result = if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
-                self.silence
-                    .resize(bytes, if self.format.encoding == 2 { 128 } else { 0 });
+                self.silence.resize(bytes, self.format.encoding.silence());
                 consume(&self.silence, discontinuity)
             } else if data.is_null() {
                 Err(io::Error::other(
@@ -233,9 +229,9 @@ mod tests {
             assert!(capture.is_current().unwrap());
             drop(capture);
             let capture = Capture::open(&id, mode).unwrap();
-            assert_eq!(capture.format.sample_rate, 48_000);
+            assert_eq!(capture.format.sample_rate, SAMPLE_RATE);
             assert_eq!(capture.format.channels, backend.reference_channels());
-            assert_eq!(capture.format.encoding, 3);
+            assert_eq!(capture.format.encoding, Encoding::Signed16);
             assert!(capture.is_current().unwrap());
         }
     }
@@ -254,13 +250,13 @@ mod tests {
             wire_format(wave, Some(KSDATAFORMAT_SUBTYPE_IEEE_FLOAT))
                 .unwrap()
                 .encoding,
-            1
+            Encoding::Float32
         );
         assert_eq!(
             wire_format(wave, Some(KSDATAFORMAT_SUBTYPE_PCM))
                 .unwrap()
                 .encoding,
-            5
+            Encoding::Signed32
         );
         wave.nBlockAlign = 6;
         assert!(wire_format(wave, Some(KSDATAFORMAT_SUBTYPE_PCM)).is_err());

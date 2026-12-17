@@ -1,22 +1,22 @@
 use crate::{echo::EchoSession, events::Events, source::PcmQueue};
-pub use lyaudio_virtual_mic::denoiser::SAMPLES;
 use lyaudio_virtual_mic::denoiser::{DenoiseStrength, NeuralDenoiser};
+use lyaudio_virtual_mic::FRAME;
 use std::sync::Mutex;
 
 struct Frames {
-    bytes: [u8; SAMPLES * 2],
+    bytes: [u8; FRAME * 2],
     filled: usize,
 }
 
 impl Frames {
     fn new() -> Self {
         Self {
-            bytes: [0; SAMPLES * 2],
+            bytes: [0; FRAME * 2],
             filled: 0,
         }
     }
 
-    fn push(&mut self, mut input: &[u8], mut frame: impl FnMut(&[u8; SAMPLES * 2])) {
+    fn push(&mut self, mut input: &[u8], mut frame: impl FnMut(&[u8; FRAME * 2])) {
         while !input.is_empty() {
             let n = input.len().min(self.bytes.len() - self.filled);
             self.bytes[self.filled..self.filled + n].copy_from_slice(&input[..n]);
@@ -51,7 +51,7 @@ impl MicProcessing {
         }
         let mut peak = 0;
         self.frames.push(input, |bytes| {
-            let mut samples = [0i16; SAMPLES];
+            let mut samples = [0i16; FRAME];
             for (s, &pair) in samples.iter_mut().zip(bytes.as_chunks::<2>().0) {
                 *s = i16::from_le_bytes(pair);
             }
@@ -80,17 +80,17 @@ mod tests {
         let mut mixed = NeuralDenoiser::default();
         let mut wet_peak = (0.0, 0);
         let mut mixed_peak = (0, 0);
-        let onset = SAMPLES * 3 + 157;
+        let onset = FRAME * 3 + 157;
         for frame_id in 0..8 {
-            let mut input = [0; SAMPLES];
-            if frame_id == onset / SAMPLES {
-                input[onset % SAMPLES] = 20_000;
+            let mut input = [0; FRAME];
+            if frame_id == onset / FRAME {
+                input[onset % FRAME] = 20_000;
             }
-            let mut wet = [0.0; SAMPLES];
+            let mut wet = [0.0; FRAME];
             model.process_frame(&mut wet, &input.map(f32::from));
             mixed.process(&mut input);
             for (n, (wet, mixed)) in wet.into_iter().zip(input).enumerate() {
-                let at = frame_id * SAMPLES + n;
+                let at = frame_id * FRAME + n;
                 if wet.abs() > wet_peak.0 {
                     wet_peak = (wet.abs(), at);
                 }
@@ -99,16 +99,16 @@ mod tests {
                 }
             }
         }
-        assert_eq!(wet_peak.1 - onset, SAMPLES);
-        assert_eq!(mixed_peak.1 - onset, SAMPLES);
+        assert_eq!(wet_peak.1 - onset, FRAME);
+        assert_eq!(mixed_peak.1 - onset, FRAME);
     }
 
     #[test]
     fn neural_suppresses_stationary_noise_and_accepts_silence() {
         let mut suppressor = NeuralDenoiser::default();
-        let mut silence = [0; SAMPLES];
+        let mut silence = [0; FRAME];
         suppressor.process(&mut silence);
-        assert_eq!(silence, [0; SAMPLES]);
+        assert_eq!(silence, [0; FRAME]);
         let mut rng = 391735u32;
         let mut power_in = 0.0;
         let mut power_out = 0.0;
@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn fragmented_postfilter_matches_frames_and_dry_path_emits_partial_frames() {
-        let sample_count = 4 * SAMPLES + 7;
+        let sample_count = 4 * FRAME + 7;
         let samples: Vec<i16> = (0..sample_count).map(|i| (i * 237) as i16).collect();
         let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
         let read = |ai, split| {
@@ -158,18 +158,18 @@ mod tests {
         assert_eq!(read(None, 71), samples);
         for strength in [DenoiseStrength::Standard, DenoiseStrength::Strong] {
             let mut model = DenoiseState::new();
-            let mut previous = [0.0; SAMPLES];
+            let mut previous = [0.0; FRAME];
             let mut expected = vec![0; sample_count];
             for (input, output) in samples
-                .as_chunks::<SAMPLES>()
+                .as_chunks::<FRAME>()
                 .0
                 .iter()
-                .zip(expected.as_chunks_mut::<SAMPLES>().0)
+                .zip(expected.as_chunks_mut::<FRAME>().0)
             {
                 let input = input.map(f32::from);
-                let mut wet = [0.0; SAMPLES];
+                let mut wet = [0.0; FRAME];
                 model.process_frame(&mut wet, &input);
-                for i in 0..SAMPLES {
+                for i in 0..FRAME {
                     output[i] = match strength {
                         DenoiseStrength::Standard => {
                             (0.80 * wet[i] + 0.20 * previous[i]).round() as i16
@@ -192,7 +192,7 @@ mod tests {
         for piece in bytes.chunks(117) {
             frames.push(piece, |b| output.extend_from_slice(b));
         }
-        assert_eq!(output, bytes[..SAMPLES * 6]);
+        assert_eq!(output, bytes[..FRAME * 6]);
         let mut next = Frames::new();
         next.push(&bytes[..960], |b| assert_eq!(b, &bytes[..960]));
     }

@@ -1,7 +1,7 @@
 use crate::speex::SpeexEcho;
+use crate::{FRAME, SAMPLE_RATE};
 
-const RATE: i64 = 48_000;
-const FRAME: usize = 480;
+const RATE: i64 = SAMPLE_RATE as i64;
 const TAIL_FRAMES: u8 = 12;
 const WINDOW: usize = FRAME * 6;
 const STRIDE: usize = 12;

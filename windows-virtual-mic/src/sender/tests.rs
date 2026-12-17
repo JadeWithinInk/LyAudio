@@ -1,11 +1,12 @@
 use super::*;
 use std::net::Ipv4Addr;
+use Encoding::{Float32, Signed16, Signed24, Signed32, Unsigned8};
 
 fn loopback_server() -> Server {
     Server::bind(
         SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
         Format {
-            encoding: 4,
+            encoding: Signed24,
             channels: 2,
             sample_rate: 48000,
         },
@@ -142,7 +143,13 @@ fn heartbeat_response_and_expiry() {
 
 #[test]
 fn format_and_frame_alignment() {
-    let formats = [(1, 4), (2, 1), (3, 2), (4, 3), (5, 4)];
+    let formats = [
+        (Float32, 4),
+        (Unsigned8, 1),
+        (Signed16, 2),
+        (Signed24, 3),
+        (Signed32, 4),
+    ];
     for (encoding, bytes) in formats {
         let format = Format {
             encoding,
@@ -164,7 +171,7 @@ fn failed_udp_bind_releases_tcp_listener() {
         unreachable!()
     };
     let format = Format {
-        encoding: 1,
+        encoding: Float32,
         channels: 2,
         sample_rate: 48000,
     };

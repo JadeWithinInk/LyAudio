@@ -1,8 +1,8 @@
+use crate::{FRAME, SAMPLE_RATE};
 use sonora::config::{EchoCanceller, EchoCanceller3Config};
 use sonora::{AudioProcessing, Config, StreamConfig};
 use std::str::FromStr;
 
-const FRAME: usize = 480;
 const STEREO_FRAME: usize = FRAME * 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,8 +61,8 @@ impl Default for SonoraFilter {
         let engine = AudioProcessing::builder()
             .config(config)
             .echo_canceller3_config(aec3)
-            .render_config(StreamConfig::new(48_000, 2))
-            .capture_config(StreamConfig::new(48_000, 1))
+            .render_config(StreamConfig::new(SAMPLE_RATE, 2))
+            .capture_config(StreamConfig::new(SAMPLE_RATE, 1))
             .build();
         Self {
             engine,

@@ -1,10 +1,10 @@
+use lyaudio_virtual_mic::SAMPLE_RATE;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use usbip_audio::uac2::Uac2Streams;
 
-pub const RATE: u32 = 48_000;
-const START_FRAMES: usize = RATE as usize * 30 / 1000;
-const MAX_FRAMES: usize = RATE as usize / 10;
+const START_FRAMES: usize = SAMPLE_RATE as usize * 30 / 1000;
+const MAX_FRAMES: usize = SAMPLE_RATE as usize / 10;
 
 pub struct PcmQueue {
     frames: VecDeque<i16>,
@@ -83,7 +83,7 @@ impl Uac2Streams for Source {
         match self {
             Self::Phone(queue) => queue.lock().unwrap().capture(samples),
             Self::Tone => {
-                const PERIOD: u64 = RATE as u64 / 1000;
+                const PERIOD: u64 = SAMPLE_RATE as u64 / 1000;
                 for (i, sample) in samples.iter_mut().enumerate() {
                     let phase = ((frame % PERIOD + i as u64) % PERIOD) as f64 / PERIOD as f64;
                     *sample =

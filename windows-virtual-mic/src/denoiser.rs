@@ -1,6 +1,7 @@
+use crate::FRAME;
 use nnnoiseless::DenoiseState;
 
-pub const SAMPLES: usize = DenoiseState::FRAME_SIZE;
+const _: () = assert!(FRAME == DenoiseState::FRAME_SIZE);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DenoiseStrength {
@@ -11,7 +12,7 @@ pub enum DenoiseStrength {
 pub struct NeuralDenoiser {
     model: Box<DenoiseState<'static>>,
     strength: DenoiseStrength,
-    previous: [f32; SAMPLES],
+    previous: [f32; FRAME],
 }
 
 impl Default for NeuralDenoiser {
@@ -25,13 +26,13 @@ impl NeuralDenoiser {
         Self {
             model: DenoiseState::new(),
             strength,
-            previous: [0.0; SAMPLES],
+            previous: [0.0; FRAME],
         }
     }
 
-    pub fn process(&mut self, frame: &mut [i16; SAMPLES]) {
+    pub fn process(&mut self, frame: &mut [i16; FRAME]) {
         let input = frame.map(f32::from);
-        let mut wet = [0.0; SAMPLES];
+        let mut wet = [0.0; FRAME];
         self.model.process_frame(&mut wet, &input);
         match self.strength {
             DenoiseStrength::Standard => {

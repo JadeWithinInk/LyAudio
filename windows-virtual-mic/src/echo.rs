@@ -1,8 +1,8 @@
 mod reference;
 
 use self::reference::ReferenceCapture;
-use crate::{events::Events, processing::SAMPLES};
-use lyaudio_virtual_mic::aec::AecBackend;
+use crate::events::Events;
+use lyaudio_virtual_mic::{aec::AecBackend, FRAME};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,7 +54,7 @@ impl EchoSession {
         }
     }
 
-    pub fn process(&mut self, samples: &mut [i16; SAMPLES], events: &Events) {
+    pub fn process(&mut self, samples: &mut [i16; FRAME], events: &Events) {
         let state = self.engine.process(samples);
         if state != self.candidate {
             self.candidate = state;
