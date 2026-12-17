@@ -11,12 +11,14 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Process
 import io.flutter.plugin.common.EventChannel
 import java.io.IOException
 import java.util.concurrent.Executors
 
 internal object AudioState {
     var sink: EventChannel.EventSink? = null
+    @Volatile var visible = false
     var snapshot: Map<String, Any> = mapOf("event" to "state", "route" to "microphone", "state" to "idle",
         "host" to "", "port" to 65529, "message" to "")
         private set
@@ -34,7 +36,12 @@ internal object AudioState {
 
 class AudioService : Service() {
     private val main = Handler(Looper.getMainLooper())
-    private val audio = Executors.newSingleThreadExecutor()
+    private val audio = Executors.newSingleThreadExecutor { work ->
+        Thread({
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
+            work.run()
+        }, "lyaudio-audio")
+    }
     private var current: AudioLink? = null
     private var selected: Route? = null
     private val watchdog = object : Runnable {
@@ -93,7 +100,7 @@ class AudioService : Service() {
                     getSystemService(NotificationManager::class.java).notify(654, notification(route, "已连接"))
                 }
             }
-        }, { peak -> main.post { if (current === link) AudioState.level(route, peak) } })
+        }, { peak -> if (AudioState.visible) main.post { if (current === link) AudioState.level(route, peak) } })
         current = link
         AudioState.set(route, "connecting", if (retry == 0) "" else "正在重连（$retry/3）")
         audio.execute {

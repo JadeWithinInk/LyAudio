@@ -4,9 +4,35 @@ import com.google.protobuf.CodedInputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
+import kotlin.math.abs
+import kotlin.math.max
+
+private fun ByteArray.unsigned(i: Int) = this[i].toInt() and 255
+private fun ByteArray.int32(i: Int) = unsigned(i) or (unsigned(i + 1) shl 8) or (unsigned(i + 2) shl 16) or (this[i + 3].toInt() shl 24)
 
 internal data class AudioSpec(val encoding: Int, val channels: Int, val rate: Int) {
     val bytesPerSample: Int get() = when (encoding) { 1, 5 -> 4; 2 -> 1; 3 -> 2; 4 -> 3; else -> error("未知编码 $encoding") }
+    val frameBytes: Int get() = bytesPerSample * channels
+
+    fun peak(data: ByteArray, length: Int): Double {
+        var top = 0.0
+        var i = 0
+        when (encoding) {
+            1 -> while (i + 4 <= length) {
+                val value = Float.fromBits(data.int32(i))
+                if (value.isFinite()) top = max(top, abs(value.toDouble()))
+                i += 4
+            }
+            2 -> while (i < length) { top = max(top, abs(data.unsigned(i) - 128) / 128.0); i++ }
+            3 -> while (i + 2 <= length) { top = max(top, abs(data.unsigned(i) or (data[i + 1].toInt() shl 8)) / 32768.0); i += 2 }
+            4 -> while (i + 3 <= length) {
+                top = max(top, abs(data.unsigned(i) or (data.unsigned(i + 1) shl 8) or (data[i + 2].toInt() shl 16)) / 8388608.0)
+                i += 3
+            }
+            else -> while (i + 4 <= length) { top = max(top, abs(data.int32(i) / 2147483648.0)); i += 4 }
+        }
+        return top.coerceAtMost(1.0)
+    }
 }
 
 internal object Wire {

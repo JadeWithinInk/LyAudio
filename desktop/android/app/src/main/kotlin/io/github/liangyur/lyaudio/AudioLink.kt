@@ -174,6 +174,7 @@ internal class AudioLink(private val context: Context, private val route: Route,
                     val data = ByteArray(65507)
                     val packet = DatagramPacket(data, data.size)
                     val direct = ByteBuffer.allocateDirect(data.size).order(ByteOrder.LITTLE_ENDIAN)
+                    val frame = spec.frameBytes
                     var registrations = 1
                     var nextRegistration = SystemClock.elapsedRealtime() + 1000
                     while (!closed) {
@@ -187,9 +188,9 @@ internal class AudioLink(private val context: Context, private val route: Route,
                         }
                         registrations = 3
                         val n = packet.length
-                        if (n == 0 || n % (spec.bytesPerSample * spec.channels) != 0) continue
+                        if (n == 0 || n % frame != 0) continue
+                        meter(spec.peak(data, n))
                         direct.clear(); direct.put(data, 0, n); direct.flip()
-                        meter(packetPeak(direct.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN), spec.encoding))
                         while (!closed && direct.hasRemaining()) {
                             val wrote = track.write(direct, direct.remaining(), AudioTrack.WRITE_NON_BLOCKING)
                             check(wrote >= 0) { "音频输出写入失败（AudioTrack $wrote）" }
@@ -217,24 +218,5 @@ internal class AudioLink(private val context: Context, private val route: Route,
         7 -> AudioFormat.CHANNEL_OUT_5POINT1 or AudioFormat.CHANNEL_OUT_BACK_CENTER
         8 -> AudioFormat.CHANNEL_OUT_7POINT1_SURROUND
         else -> error("不支持 $channels 声道")
-    }
-
-    private fun packetPeak(samples: ByteBuffer, encoding: Int): Double {
-        var amplitude = 0.0
-        while (samples.hasRemaining()) {
-            val value = when (encoding) {
-                1 -> samples.float.toDouble()
-                2 -> ((samples.get().toInt() and 255) - 128) / 128.0
-                3 -> samples.short / 32768.0
-                4 -> {
-                    val a = samples.get().toInt() and 255
-                    val b = samples.get().toInt() and 255
-                    (a or (b shl 8) or (samples.get().toInt() shl 16)) / 8388608.0
-                }
-                else -> samples.int / 2147483648.0
-            }
-            if (value.isFinite()) amplitude = max(amplitude, abs(value))
-        }
-        return amplitude.coerceAtMost(1.0)
     }
 }
