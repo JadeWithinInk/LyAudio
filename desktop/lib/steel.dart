@@ -75,9 +75,74 @@ class Steel {
       colorScheme: scheme,
       scaffoldBackgroundColor: surface,
       fontFamily: QingSteel.sans.first,
-      fontFamilyFallback: QingSteel.sans.skip(1).toList(),
+      fontFamilyFallback: _sansFallback,
       visualDensity: VisualDensity.adaptivePlatformDensity,
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: mid,
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: selected,
+        iconTheme: WidgetStateProperty.resolveWith(
+          (states) => IconThemeData(
+            color: states.contains(WidgetState.selected) ? onSelected : muted,
+          ),
+        ),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final active = states.contains(WidgetState.selected);
+          return TextStyle(
+            fontSize: 12,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+            color: active ? ink : muted,
+          );
+        }),
+      ),
+      navigationRailTheme: NavigationRailThemeData(
+        backgroundColor: surface,
+        indicatorColor: selected,
+        selectedIconTheme: IconThemeData(color: onSelected),
+        unselectedIconTheme: IconThemeData(color: muted),
+        selectedLabelTextStyle: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: ink,
+        ),
+        unselectedLabelTextStyle: TextStyle(fontSize: 12, color: muted),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? selected
+                : Colors.transparent,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) =>
+                states.contains(WidgetState.selected) ? onSelected : muted,
+          ),
+          side: WidgetStatePropertyAll(BorderSide(color: line)),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: mid,
+        helperMaxLines: 2,
+        errorMaxLines: 2,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(QingSteel.radiusSm),
+          borderSide: BorderSide(color: line),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(QingSteel.radiusSm),
+          borderSide: BorderSide(color: line),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(QingSteel.radiusMd),
+        ),
+      ),
       tooltipTheme: TooltipThemeData(
+        waitDuration: const Duration(milliseconds: 400),
         decoration: BoxDecoration(
           color: high,
           borderRadius: BorderRadius.circular(QingSteel.radiusSm),
@@ -96,13 +161,19 @@ class Steel {
         style: FilledButton.styleFrom(
           minimumSize: const Size(52, QingSteel.sizeCtlH),
           padding: const EdgeInsets.symmetric(horizontal: 18),
-          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          textStyle: TextStyle(
+            fontFamily: QingSteel.sans.first,
+            fontFamilyFallback: _sansFallback,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
     );
   }
 }
 
+final _sansFallback = QingSteel.sans.skip(1).toList();
 final _monoFallback = [...QingSteel.mono.skip(1), ...QingSteel.sans];
 
 TextStyle mono(
@@ -167,6 +238,72 @@ class Heading extends StatelessWidget {
       ),
     ],
   );
+}
+
+class StatusDot extends StatelessWidget {
+  const StatusDot(this.color, {super.key, this.size = 8, this.live = false});
+  final Color color;
+  final double size;
+  final bool live;
+  @override
+  Widget build(BuildContext context) => AnimatedContainer(
+    duration: const Duration(milliseconds: 200),
+    width: size * 2,
+    height: size * 2,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: color.withValues(alpha: live ? .22 : 0),
+    ),
+    child: AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      width: size,
+      height: size,
+      decoration: BoxDecoration(shape: BoxShape.circle, color: color),
+    ),
+  );
+}
+
+class FlowArrow extends StatelessWidget {
+  const FlowArrow({super.key, required this.active});
+  final bool active;
+  @override
+  Widget build(BuildContext context) {
+    final s = Steel.of(context);
+    return CustomPaint(
+      size: const Size(double.infinity, 16),
+      painter: _FlowPainter(active ? s.cyan : s.outline, active),
+    );
+  }
+}
+
+class _FlowPainter extends CustomPainter {
+  const _FlowPainter(this.color, this.solid);
+  final Color color;
+  final bool solid;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = solid ? 1.6 : 1.2
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    final y = size.height / 2, tip = size.width - 1;
+    if (solid) {
+      canvas.drawLine(Offset(0, y), Offset(tip, y), paint);
+    } else {
+      for (var x = 0.0; x < tip - 6; x += 8) {
+        canvas.drawLine(Offset(x, y), Offset(x + 4, y), paint);
+      }
+    }
+    canvas.drawLine(Offset(tip - 5, y - 4.5), Offset(tip, y), paint);
+    canvas.drawLine(Offset(tip - 5, y + 4.5), Offset(tip, y), paint);
+  }
+
+  @override
+  bool shouldRepaint(_FlowPainter old) =>
+      old.color != color || old.solid != solid;
 }
 
 class Pill extends StatelessWidget {
@@ -420,4 +557,18 @@ class _LevelPainter extends CustomPainter {
       old.normal != normal ||
       old.warn != warn ||
       old.clip != clip;
+}
+
+class PageFade extends StatelessWidget {
+  const PageFade({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    duration: const Duration(milliseconds: 160),
+    switchInCurve: Curves.easeOut,
+    switchOutCurve: Curves.easeIn,
+    layoutBuilder: (current, previous) =>
+        Stack(fit: StackFit.expand, children: [...previous, ?current]),
+    child: child,
+  );
 }

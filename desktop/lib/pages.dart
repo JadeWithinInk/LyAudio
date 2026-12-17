@@ -16,7 +16,11 @@ Future<void> _copyHostAddress(BuildContext c, String address) async {
   await Clipboard.setData(ClipboardData(text: address));
   if (c.mounted) {
     ScaffoldMessenger.of(c).showSnackBar(
-      const SnackBar(content: Text('已复制主机地址'), duration: Duration(seconds: 1)),
+      const SnackBar(
+        content: Text('已复制主机地址'),
+        duration: Duration(seconds: 1),
+        width: 240,
+      ),
     );
   }
 }
@@ -45,18 +49,17 @@ class AudioPage extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.circle,
-            size: 9,
-            color: external || warning != null
+          StatusDot(
+            external || warning != null
                 ? s.warn
                 : connected
                 ? s.ok
                 : state.busy
                 ? s.cyan
                 : s.outline,
+            live: connected && !external && warning == null,
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           Text(
             external ? '外部接收器' : _sessionStatus(state, warning != null),
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
@@ -93,6 +96,8 @@ class AudioPage extends StatelessWidget {
           )
         : FilledButton.icon(
             style: FilledButton.styleFrom(
+              backgroundColor: state.busy ? s.selected : null,
+              foregroundColor: state.busy ? s.onSelected : null,
               minimumSize: const Size(124, QingSteel.sizeCtlH),
               textStyle: Theme.of(c).textTheme.labelLarge
                   ?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
@@ -195,7 +200,6 @@ class _AudioRoute extends StatelessWidget {
   Widget build(BuildContext c) {
     final s = Steel.of(c);
     final linked = state.peers.isNotEmpty;
-    final color = linked ? s.cyan : s.outline;
     Widget node(IconData icon, String text) => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -220,12 +224,7 @@ class _AudioRoute extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 27),
       child: SizedBox(
         width: width,
-        child: Row(
-          children: [
-            Expanded(child: Divider(height: 1, thickness: 1, color: color)),
-            Icon(Icons.arrow_forward_rounded, size: 16, color: color),
-          ],
-        ),
+        child: FlowArrow(active: linked),
       ),
     );
     return LayoutBuilder(
@@ -349,8 +348,9 @@ class _MicrophoneProcessing extends StatelessWidget {
                 child: Wrap(
                   spacing: 10,
                   runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Text(status.$1, style: TextStyle(color: status.$2)),
+                    Pill(status.$1, status.$2),
                     if (desk.echoMessage.isNotEmpty &&
                         desk.echoMessage != status.$1)
                       Text(
