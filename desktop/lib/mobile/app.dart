@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -122,23 +121,25 @@ class _PhoneHomeState extends State<PhoneHome> {
           ),
         ),
         Expanded(
-          child: ListView(
-            key: PageStorageKey('phone-tab-$tab'),
-            padding: const EdgeInsets.fromLTRB(18, 8, 18, 16),
-            children: [
-              if (route == null) ...[
-                if (desk.preferencesError.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(
-                      desk.preferencesError,
-                      style: TextStyle(color: s.warn),
+          child: PageFade(
+            child: ListView(
+              key: PageStorageKey('phone-tab-$tab'),
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 16),
+              children: [
+                if (route == null) ...[
+                  if (desk.preferencesError.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        desk.preferencesError,
+                        style: TextStyle(color: s.warn),
+                      ),
                     ),
-                  ),
-                _PhoneSettings(desk: desk),
-              ] else
-                _PhoneRoutePanel(desk: desk, route: route),
-            ],
+                  _PhoneSettings(desk: desk),
+                ] else
+                  _PhoneRoutePanel(desk: desk, route: route),
+              ],
+            ),
           ),
         ),
         if (route != null)
@@ -255,6 +256,8 @@ class _PhoneAction extends StatelessWidget {
           ],
           FilledButton.icon(
             style: FilledButton.styleFrom(
+              backgroundColor: running ? s.selected : null,
+              foregroundColor: running ? s.onSelected : null,
               minimumSize: const Size.fromHeight(56),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               shape: RoundedRectangleBorder(
@@ -316,7 +319,6 @@ class _PhoneRoutePanel extends StatelessWidget {
       PhonePhase.error => s.warn,
       PhonePhase.idle => s.outline,
     };
-    final routeColor = active ? s.cyan : s.outline;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -352,9 +354,9 @@ class _PhoneRoutePanel extends StatelessWidget {
                             : mono(c, size: 15, weight: FontWeight.w600),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Icon(Icons.circle, size: 7, color: statusColor),
                     const SizedBox(width: 6),
+                    StatusDot(statusColor, size: 7, live: active),
+                    const SizedBox(width: 4),
                     Text(
                       status,
                       style: TextStyle(color: s.muted, fontSize: 13),
@@ -387,19 +389,7 @@ class _PhoneRoutePanel extends StatelessWidget {
               ),
               Padding(
                 padding: const EdgeInsets.only(bottom: 24),
-                child: SizedBox(
-                  width: 54,
-                  child: Row(
-                    children: [
-                      Expanded(child: Divider(height: 1, color: routeColor)),
-                      Icon(
-                        Icons.arrow_forward_rounded,
-                        size: 18,
-                        color: routeColor,
-                      ),
-                    ],
-                  ),
-                ),
+                child: SizedBox(width: 54, child: FlowArrow(active: active)),
               ),
               Expanded(
                 child: _Node(
@@ -443,7 +433,6 @@ class _Meter extends StatelessWidget {
   final PhoneRoute route;
   @override
   Widget build(BuildContext c) {
-    final s = Steel.of(c);
     return SteelCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -451,16 +440,6 @@ class _Meter extends StatelessWidget {
           ValueListenableBuilder<double?>(
             valueListenable: desk.peak,
             builder: (c, value, _) {
-              final peak = value;
-              final db = peak == null || peak == 0
-                  ? double.negativeInfinity
-                  : 20 * math.log(peak) / math.ln10;
-              final n = ((db.clamp(-60, 0) + 60) / 60 * 28).round();
-              final number = peak == null
-                  ? '—'
-                  : db.isFinite
-                  ? db.toStringAsFixed(1)
-                  : '−∞';
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -476,33 +455,13 @@ class _Meter extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        '$number dBFS',
+                        '${LevelMeter.readout(value)} dBFS',
                         style: mono(c, size: 15, weight: FontWeight.w600),
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      for (int i = 0; i < 28; i++)
-                        Expanded(
-                          child: Container(
-                            height: 12,
-                            margin: const EdgeInsets.only(right: 2),
-                            decoration: BoxDecoration(
-                              color: i >= n
-                                  ? s.high
-                                  : i >= 26
-                                  ? s.ng
-                                  : i >= 22
-                                  ? s.warn
-                                  : s.cyan,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+                  LevelMeter(peak: value, segments: 28),
                 ],
               );
             },

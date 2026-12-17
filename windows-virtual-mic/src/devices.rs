@@ -79,6 +79,19 @@ pub fn list() -> Result<serde_json::Value, String> {
     unsafe { enumerate() }.map_err(|e| e.to_string())
 }
 
+pub fn print() -> std::process::ExitCode {
+    match list() {
+        Ok(devices) => {
+            println!("{devices}");
+            std::process::ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
 #[cfg(not(windows))]
 pub fn list() -> Result<serde_json::Value, String> {
     Err("Playback endpoint enumeration requires Windows".to_owned())

@@ -110,16 +110,18 @@ class _DeskHomeState extends State<DeskHome> {
                     child: Text(desk.notice, style: TextStyle(color: s.warn)),
                   ),
                 Expanded(
-                  child: SingleChildScrollView(
-                    key: PageStorageKey('view-$page'),
-                    child: page == 2
-                        ? SettingsPage(desk: desk)
-                        : AudioPage(
-                            desk: desk,
-                            route: page == 0
-                                ? RouteKind.microphone
-                                : RouteKind.computer,
-                          ),
+                  child: PageFade(
+                    child: SingleChildScrollView(
+                      key: PageStorageKey('view-$page'),
+                      child: page == 2
+                          ? SettingsPage(desk: desk)
+                          : AudioPage(
+                              desk: desk,
+                              route: page == 0
+                                  ? RouteKind.microphone
+                                  : RouteKind.computer,
+                            ),
+                    ),
                   ),
                 ),
               ],

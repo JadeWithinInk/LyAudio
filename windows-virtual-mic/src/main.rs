@@ -1,4 +1,6 @@
-use lyaudio_virtual_mic::{aec::AecBackend, denoiser::DenoiseStrength, devices, events};
+use lyaudio_virtual_mic::{
+    aec::AecBackend, denoiser::DenoiseStrength, devices, events, SAMPLE_RATE,
+};
 mod echo;
 mod phone;
 mod processing;
@@ -6,7 +8,7 @@ mod source;
 
 use events::Events;
 use serde_json::json;
-use source::{Source, RATE};
+use source::Source;
 use std::net::{SocketAddrV4, TcpListener};
 use std::path::PathBuf;
 use std::sync::{
@@ -102,7 +104,7 @@ fn device_config() -> Uac2Config {
         manufacturer: "LyAudio".into(),
         product: NAME.into(),
         serial: "LyAudio-Mic-0001".into(),
-        sample_rate: RATE,
+        sample_rate: SAMPLE_RATE,
         playback_channels: 0,
         capture_channels: 1,
         playback_name: None,
@@ -214,45 +216,22 @@ fn run(opts: Options, events: &Events, stop: Arc<AtomicBool>) -> Result<(), Stri
 fn main() -> std::process::ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["devices"] {
-        return match devices::list() {
-            Ok(devices) => {
-                println!("{devices}");
-                std::process::ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("{error}");
-                std::process::ExitCode::FAILURE
-            }
-        };
+        return devices::print();
     }
-    let stop = Arc::new(AtomicBool::new(false));
-    let (events, writer) = Events::create(args.iter().any(|a| a == "--events-json"), stop.clone());
-    let result = options(args.into_iter()).and_then(|opts| match opts {
-        Some(opts) => run(opts, &events, stop),
-        None => {
-            if events.machine() {
-                events.emit(json!({"event":"help","message":USAGE}));
-            } else {
-                println!("{USAGE}");
+    let json_lines = args.iter().any(|a| a == "--events-json");
+    events::session(json_lines, |events, stop| {
+        match options(args.into_iter())? {
+            Some(opts) => run(opts, events, stop),
+            None => {
+                if events.machine() {
+                    events.emit(json!({"event":"help","message":USAGE}));
+                } else {
+                    println!("{USAGE}");
+                }
+                Ok(())
             }
-            Ok(())
         }
-    });
-    let code = match result {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(e) => {
-            events.error(&e, true);
-            std::process::ExitCode::FAILURE
-        }
-    };
-    if events.machine() {
-        events.emit(json!({"event":"stopped"}));
-    }
-    drop(events);
-    if let Some(writer) = writer {
-        let _ = writer.join();
-    }
-    code
+    })
 }
 
 #[cfg(test)]

@@ -9,34 +9,51 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(3);
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(5);
 const UDP_PAYLOAD: usize = 1492 - 20 - 8;
 
+// Wire values of AudioFormat.Encoding in protos/client.proto; PCM is little endian.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Encoding {
+    Float32 = 1,
+    Unsigned8 = 2,
+    Signed16 = 3,
+    Signed24 = 4,
+    Signed32 = 5,
+}
+
+impl Encoding {
+    fn sample_bytes(self) -> usize {
+        match self {
+            Self::Unsigned8 => 1,
+            Self::Signed16 => 2,
+            Self::Signed24 => 3,
+            Self::Float32 | Self::Signed32 => 4,
+        }
+    }
+
+    pub fn silence(self) -> u8 {
+        if self == Self::Unsigned8 {
+            128
+        } else {
+            0
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Format {
-    pub encoding: u32,
+    pub encoding: Encoding,
     pub channels: u16,
     pub sample_rate: u32,
 }
 
 impl Format {
-    fn frame_bytes(self) -> io::Result<usize> {
-        let sample_bytes = match self.encoding {
-            1 | 5 => 4,
-            2 => 1,
-            3 => 2,
-            4 => 3,
-            _ => {
-                return Err(io::Error::new(
-                    ErrorKind::InvalidInput,
-                    "unknown PCM encoding",
-                ))
-            }
-        };
+    pub(crate) fn frame_bytes(self) -> io::Result<usize> {
         if !(1..=8).contains(&self.channels) || !(4000..=384000).contains(&self.sample_rate) {
             return Err(io::Error::new(
                 ErrorKind::InvalidInput,
                 "unsupported PCM format",
             ));
         }
-        Ok(sample_bytes * usize::from(self.channels))
+        Ok(self.encoding.sample_bytes() * usize::from(self.channels))
     }
 
     fn reply(self) -> Vec<u8> {

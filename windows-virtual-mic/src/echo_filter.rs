@@ -1,7 +1,7 @@
 use crate::speex::SpeexEcho;
+use crate::{FRAME, SAMPLE_RATE};
 
-const RATE: i64 = 48_000;
-const FRAME: usize = 480;
+const RATE: i64 = SAMPLE_RATE as i64;
 const TAIL_FRAMES: u8 = 12;
 const WINDOW: usize = FRAME * 6;
 const STRIDE: usize = 12;
@@ -30,23 +30,42 @@ fn energy<T: Copy + Into<f64>>(samples: &[T]) -> f64 {
         .sum()
 }
 
-fn correlation<T: Copy + Into<f64>>(
-    reference: &[T],
-    microphone: &[T],
-    mic_power: f64,
-    min_ref_power: f64,
-) -> f64 {
-    let mut dot = 0.0;
-    let mut power = 0.0;
-    for (&x, &y) in reference.iter().zip(microphone) {
-        let x = x.into();
-        dot += x * y.into();
-        power += x * x;
+fn square(feature: f32) -> f64 {
+    let x = f64::from(feature);
+    x * x
+}
+
+// Independent lanes break the floating-point add chain so the coarse search can vectorize.
+fn dot(reference: &[f32], microphone: &[f32]) -> f64 {
+    const LANES: usize = 8;
+    let (reference, reference_rest) = reference.as_chunks::<LANES>();
+    let (microphone, microphone_rest) = microphone.as_chunks::<LANES>();
+    let mut lanes = [0.0; LANES];
+    for (x, y) in reference.iter().zip(microphone) {
+        for lane in 0..LANES {
+            lanes[lane] += f64::from(x[lane]) * f64::from(y[lane]);
+        }
     }
-    if power == 0.0 || power < min_ref_power || mic_power == 0.0 {
+    let rest: f64 = reference_rest
+        .iter()
+        .zip(microphone_rest)
+        .map(|(&x, &y)| f64::from(x) * f64::from(y))
+        .sum();
+    lanes.iter().sum::<f64>() + rest
+}
+
+// Integer sums stay exact for a 60 ms window of 16-bit PCM.
+fn correlation(reference: &[i16], microphone: &[i16], mic_power: f64) -> f64 {
+    let (mut dot, mut power) = (0i64, 0i64);
+    for (&x, &y) in reference.iter().zip(microphone) {
+        let x = i32::from(x);
+        dot += i64::from(x * i32::from(y));
+        power += i64::from(x * x);
+    }
+    if power == 0 || mic_power == 0.0 {
         0.0
     } else {
-        dot.abs() / (power * mic_power).sqrt()
+        dot.unsigned_abs() as f64 / (power as f64 * mic_power).sqrt()
     }
 }
 
@@ -181,8 +200,16 @@ impl EchoFilter {
         }
         let scores = &mut self.scores[..groups - WIDTH + 1];
         let mut best = 0;
-        for (i, reference) in features.windows(WIDTH).enumerate() {
-            scores[i] = correlation(&reference[1..], mic, mic_power, min_power) as f32;
+        let mut power = energy(&features[1..WIDTH]);
+        for i in 0..scores.len() {
+            if i > 0 {
+                power += square(features[i + WIDTH - 1]) - square(features[i]);
+            }
+            scores[i] = if power < min_power {
+                0.0
+            } else {
+                (dot(&features[i + 1..i + WIDTH], mic).abs() / (power * mic_power).sqrt()) as f32
+            };
             if scores[i] > scores[best] {
                 best = i;
             }
@@ -214,7 +241,7 @@ impl EchoFilter {
         let mut fine = [0.0; STRIDE * 2 + 1];
         let near_power = energy(&self.mic);
         for (i, reference) in snapshot[begin..finish + WINDOW].windows(WINDOW).enumerate() {
-            let score = correlation(reference, &self.mic, near_power, 0.0);
+            let score = correlation(reference, &self.mic, near_power);
             fine[i] = score;
             if score > highest {
                 highest = score;

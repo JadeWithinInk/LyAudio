@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 use std::io::{self, Write};
 use std::net::SocketAddr;
+use std::process::ExitCode;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::{self, SyncSender},
@@ -24,11 +25,33 @@ pub fn install_stop_handler(stop: &Arc<AtomicBool>, stop_on_eof: bool) -> Result
     Ok(())
 }
 
+pub fn session(
+    json_lines: bool,
+    run: impl FnOnce(&Events, Arc<AtomicBool>) -> Result<(), String>,
+) -> ExitCode {
+    let stop = Arc::new(AtomicBool::new(false));
+    let (events, writer) = Events::create(json_lines, stop.clone());
+    let result = run(&events, stop);
+    if let Err(message) = &result {
+        events.error(message, true);
+    }
+    events.emit(json!({"event":"stopped"}));
+    drop(events);
+    if let Some(writer) = writer {
+        let _ = writer.join();
+    }
+    if result.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
 #[derive(Default)]
 pub struct Events(Option<SyncSender<Value>>);
 
 impl Events {
-    pub fn create(json_lines: bool, stop: Arc<AtomicBool>) -> (Self, Option<JoinHandle<()>>) {
+    fn create(json_lines: bool, stop: Arc<AtomicBool>) -> (Self, Option<JoinHandle<()>>) {
         if !json_lines {
             return (Self(None), None);
         }

@@ -97,15 +97,42 @@ fn serve(
     Ok(())
 }
 
+#[cfg(not(windows))]
+fn run(_: Options, _: &Events, _: Arc<AtomicBool>) -> Result<(), Box<dyn std::error::Error>> {
+    Err("WASAPI capture requires Windows".into())
+}
+
+fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("devices") if args.len() == 0 => devices::print(),
+        Some("start") => {
+            let args: Vec<_> = args.collect();
+            let json_lines = args.iter().any(|a| a == "--events-json");
+            events::session(json_lines, |events, stop| {
+                run(parse(args.into_iter())?, events, stop).map_err(|e| e.to_string())
+            })
+        }
+        Some("--help" | "-h") => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
-    use lyaudio_virtual_mic::sender::{Format, Server};
+    use lyaudio_virtual_mic::sender::{Encoding, Format, Server};
 
     #[test]
     fn device_loss_ends_the_session_and_releases_both_sockets() {
         let format = Format {
-            encoding: 1,
+            encoding: Encoding::Float32,
             channels: 2,
             sample_rate: 48_000,
         };
@@ -117,55 +144,5 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.to_string(), "capture device invalidated");
         assert!(Server::bind(address, format).is_ok());
-    }
-}
-
-#[cfg(not(windows))]
-fn run(_: Options, _: &Events, _: Arc<AtomicBool>) -> Result<(), Box<dyn std::error::Error>> {
-    Err("WASAPI capture requires Windows".into())
-}
-
-fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
-    match args.next().as_deref() {
-        Some("devices") if args.len() == 0 => match devices::list() {
-            Ok(devices) => {
-                println!("{devices}");
-                ExitCode::SUCCESS
-            }
-            Err(message) => {
-                eprintln!("{message}");
-                ExitCode::FAILURE
-            }
-        },
-        Some("start") => {
-            let args: Vec<_> = args.collect();
-            let stop = Arc::new(AtomicBool::new(false));
-            let (events, writer) =
-                Events::create(args.iter().any(|a| a == "--events-json"), stop.clone());
-            let result = parse(args.into_iter())
-                .and_then(|options| run(options, &events, stop).map_err(|e| e.to_string()));
-            if let Err(message) = &result {
-                events.error(message, true);
-            }
-            events.emit(json!({"event":"stopped"}));
-            drop(events);
-            if let Some(writer) = writer {
-                let _ = writer.join();
-            }
-            if result.is_ok() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
-        }
-        Some("--help" | "-h") => {
-            println!("{USAGE}");
-            ExitCode::SUCCESS
-        }
-        _ => {
-            eprintln!("{USAGE}");
-            ExitCode::FAILURE
-        }
     }
 }

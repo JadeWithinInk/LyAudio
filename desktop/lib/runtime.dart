@@ -188,14 +188,16 @@ class WindowsRuntime implements DesktopRuntime {
     return false;
   }
 
+  static final _virtualAdapter = RegExp(
+    r'vEthernet|Hyper-V|VMware|VirtualBox|WSL|VPN|Tailscale|Radmin|WireGuard|ZeroTier|Loopback',
+    caseSensitive: false,
+  );
+
   static int _rank(Adapter nic, Set<String> gateways) {
     final a = InternetAddress(nic.address);
     if (a.isLoopback) return 20;
     final o = a.rawAddress;
-    final virtual = RegExp(
-      r'vEthernet|Hyper-V|VMware|VirtualBox|WSL|VPN|Tailscale|Radmin|WireGuard|ZeroTier|Loopback',
-      caseSensitive: false,
-    ).hasMatch(nic.name);
+    final virtual = _virtualAdapter.hasMatch(nic.name);
     final private =
         o[0] == 192 && o[1] == 168 ||
         o[0] == 10 ||
@@ -301,45 +303,11 @@ class WindowsRuntime implements DesktopRuntime {
     return properties;
   }
 
-  @override
-  Future<HostInfo> inspect() async {
-    final nics = await NetworkInterface.list(
-      type: InternetAddressType.IPv4,
-      includeLoopback: true,
-    );
-    final properties = await _networkProperties();
-    final adapters = rankAdapters(
-      [
-        for (final nic in nics)
-          for (final address in nic.addresses)
-            if (properties.isEmpty || properties.containsKey(address.address))
-              Adapter(
-                address.address,
-                nic.name,
-                prefixLength: properties[address.address]?.prefix,
-              ),
-      ],
-      {
-        for (final e in properties.entries)
-          if (e.value.gateway) e.key,
-      },
-    );
-    final mic = await File(binFile(engineNames[RouteKind.microphone]!))
-        .exists();
-    final server = await File(binFile(engineNames[RouteKind.computer]!))
-        .exists();
-    final usb = await _clientInstalled();
-    final driver = await Process.run(systemExe('reg.exe'), [
-      'query',
-      r'HKLM\SYSTEM\CurrentControlSet\Services\usbip2_ude',
-    ]);
-    final others = await foreignMic();
-    var endpoints = <Endpoint>[];
-    var endpointError = '';
-    for (final route in [
-      if (mic) RouteKind.microphone,
-      if (server) RouteKind.computer,
-    ]) {
+  Future<({List<Endpoint> endpoints, String error})> _endpoints(
+    Iterable<RouteKind> engines,
+  ) async {
+    var error = '';
+    for (final route in engines) {
       try {
         final process = await Process.start(binFile(engineNames[route]!), [
           'devices',
@@ -363,27 +331,81 @@ class WindowsRuntime implements DesktopRuntime {
           throw StateError(stderr.trim().isEmpty ? '无法枚举音频设备。' : stderr.trim());
         }
         final data = jsonDecode(stdout) as List;
-        endpoints = [
-          for (final e in data.whereType<Map>())
-            if (e['id'] is String && e['name'] is String)
-              Endpoint(e['id'], e['name'], system: e['isDefault'] == true),
-        ];
-        endpointError = '';
-        break;
+        return (
+          endpoints: [
+            for (final e in data.whereType<Map>())
+              if (e['id'] is String && e['name'] is String)
+                Endpoint(e['id'], e['name'], system: e['isDefault'] == true),
+          ],
+          error: '',
+        );
       } catch (e) {
-        endpointError = e.toString();
+        error = e.toString();
       }
     }
+    return (endpoints: const <Endpoint>[], error: error);
+  }
+
+  @override
+  Future<HostInfo> inspect() async {
+    final nics = NetworkInterface.list(
+      type: InternetAddressType.IPv4,
+      includeLoopback: true,
+    );
+    final properties = _networkProperties();
+    final mic = File(binFile(engineNames[RouteKind.microphone]!)).exists();
+    final server = File(binFile(engineNames[RouteKind.computer]!)).exists();
+    final usb = _clientInstalled();
+    final driver = Process.run(systemExe('reg.exe'), [
+      'query',
+      r'HKLM\SYSTEM\CurrentControlSet\Services\usbip2_ude',
+    ]);
+    final others = foreignMic();
+    // Listing devices runs the microphone engine, so it waits for the foreign-receiver check.
+    final devices = others.then(
+      (_) async => _endpoints([
+        if (await mic) RouteKind.microphone,
+        if (await server) RouteKind.computer,
+      ]),
+    );
+    // The probes are independent; waiting for all of them also keeps a late failure handled.
+    await Future.wait<void>([
+      nics,
+      properties,
+      mic,
+      server,
+      usb,
+      driver,
+      others,
+      devices,
+    ]);
+    final network = await properties;
+    final listed = await devices;
     return HostInfo(
       name: Platform.localHostname,
-      adapters: adapters,
-      mic: mic,
-      server: server,
-      usbClient: usb,
-      driver: driver.exitCode == 0,
-      otherMic: others,
-      endpoints: endpoints,
-      endpointError: endpointError,
+      adapters: rankAdapters(
+        [
+          for (final nic in await nics)
+            for (final address in nic.addresses)
+              if (network.isEmpty || network.containsKey(address.address))
+                Adapter(
+                  address.address,
+                  nic.name,
+                  prefixLength: network[address.address]?.prefix,
+                ),
+        ],
+        {
+          for (final e in network.entries)
+            if (e.value.gateway) e.key,
+        },
+      ),
+      mic: await mic,
+      server: await server,
+      usbClient: await usb,
+      driver: (await driver).exitCode == 0,
+      otherMic: await others,
+      endpoints: listed.endpoints,
+      endpointError: listed.error,
     );
   }
 

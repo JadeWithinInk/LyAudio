@@ -1,7 +1,7 @@
+use crate::{FRAME, SAMPLE_RATE};
 use std::ffi::{c_int, c_void};
 use std::ptr::NonNull;
 
-const FRAME: usize = 480;
 const TAIL: c_int = (FRAME * 12) as c_int;
 const SPEEX_ECHO_SET_SAMPLING_RATE: c_int = 24;
 
@@ -27,7 +27,7 @@ impl SpeexEcho {
     pub(crate) fn new() -> Result<Self, String> {
         let raw = unsafe { speex_echo_state_init(FRAME as c_int, TAIL) };
         let state = Self(NonNull::new(raw).ok_or("无法创建回声消除滤波器")?);
-        let mut rate: c_int = 48_000;
+        let mut rate = SAMPLE_RATE as c_int;
         let result = unsafe {
             speex_echo_ctl(
                 state.0.as_ptr(),

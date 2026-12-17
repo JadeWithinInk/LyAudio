@@ -1,7 +1,7 @@
 use super::Status;
-use crate::processing::SAMPLES;
 use lyaudio_virtual_mic::aec::{AecBackend, SonoraFilter};
 use lyaudio_virtual_mic::echo_filter::EchoFilter;
+use lyaudio_virtual_mic::{FRAME, SAMPLE_RATE};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -9,15 +9,18 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-const FRAME: Duration = Duration::from_millis(10);
+const FRAME_TIME: Duration = Duration::from_millis(10);
 const TAIL: Duration = Duration::from_millis(900);
 const SLACK: Duration = Duration::from_millis(20);
 const DEVICE_CHECK: Duration = Duration::from_millis(500);
-const SILENCE: [i16; SAMPLES * 2] = [0; SAMPLES * 2];
+// Sleep keeps its 5 ms on Windows; a parked wait rounds up to the 15.6 ms timer tick.
+#[cfg(windows)]
+const POLL: Duration = Duration::from_millis(5);
+const SILENCE: [i16; FRAME * 2] = [0; FRAME * 2];
 
 trait Filter {
     fn push_reference(&mut self, samples: &[i16]);
-    fn process(&mut self, samples: &mut [i16; SAMPLES]) -> bool;
+    fn process(&mut self, samples: &mut [i16; FRAME]) -> bool;
     fn reset(&mut self);
 }
 
@@ -33,7 +36,7 @@ impl Filter for SessionFilter {
             Self::Speex(filter) => filter.push_reference(samples),
         }
     }
-    fn process(&mut self, samples: &mut [i16; SAMPLES]) -> bool {
+    fn process(&mut self, samples: &mut [i16; FRAME]) -> bool {
         match self {
             Self::Sonora(filter) => filter.process(samples),
             Self::Speex(filter) => filter.process(samples),
@@ -90,10 +93,10 @@ impl<F: Filter> ReferenceState<F> {
     }
 
     fn pad_until(&mut self, until: Instant) {
-        while self.last_signal.is_some() && self.end + FRAME <= until {
+        while self.last_signal.is_some() && self.end + FRAME_TIME <= until {
             self.filter
-                .push_reference(&SILENCE[..SAMPLES * self.channels]);
-            self.end += FRAME;
+                .push_reference(&SILENCE[..FRAME * self.channels]);
+            self.end += FRAME_TIME;
             self.quiet = true;
         }
     }
@@ -112,7 +115,8 @@ impl<F: Filter> ReferenceState<F> {
             self.clear();
         }
         let frames = samples.len() / self.channels;
-        let packet_duration = Duration::from_micros(frames as u64 * 1_000_000 / 48_000);
+        let packet_duration =
+            Duration::from_micros(frames as u64 * 1_000_000 / u64::from(SAMPLE_RATE));
         if now.saturating_duration_since(self.end) > packet_duration + SLACK {
             self.pad_until(now - packet_duration);
         }
@@ -126,7 +130,7 @@ impl<F: Filter> ReferenceState<F> {
         }
     }
 
-    fn process(&mut self, samples: &mut [i16; SAMPLES], now: Instant) -> Status {
+    fn process(&mut self, samples: &mut [i16; FRAME], now: Instant) -> Status {
         if !self.available {
             return Status::Bypass;
         }
@@ -186,7 +190,7 @@ impl ReferenceCapture {
         Err("WASAPI playback reference requires Windows".to_string())
     }
 
-    pub(super) fn process(&mut self, samples: &mut [i16; SAMPLES]) -> Status {
+    pub(super) fn process(&mut self, samples: &mut [i16; FRAME]) -> Status {
         self.state.lock().unwrap().process(samples, Instant::now())
     }
 }
@@ -203,7 +207,7 @@ fn stream(
     let mut capture = Capture::open(endpoint, CaptureFormat::EchoReference(backend))?;
     state.lock().unwrap().available = true;
     let mut next_check = Instant::now() + DEVICE_CHECK;
-    let mut samples = Vec::with_capacity(SAMPLES * usize::from(backend.reference_channels()));
+    let mut samples = Vec::with_capacity(FRAME * usize::from(backend.reference_channels()));
     while !stop.load(Ordering::Acquire) {
         if Instant::now() >= next_check {
             if !capture.is_current()? {
@@ -228,7 +232,7 @@ fn stream(
         })?;
         if !received {
             state.lock().unwrap().idle(Instant::now());
-            thread::park_timeout(Duration::from_millis(5));
+            thread::sleep(POLL);
         }
     }
     Ok(())
@@ -257,7 +261,7 @@ mod tests {
         fn push_reference(&mut self, samples: &[i16]) {
             self.reference.extend_from_slice(samples);
         }
-        fn process(&mut self, samples: &mut [i16; SAMPLES]) -> bool {
+        fn process(&mut self, samples: &mut [i16; FRAME]) -> bool {
             samples.fill(7);
             true
         }
@@ -272,16 +276,14 @@ mod tests {
         let mut state = ReferenceState::new(Probe::default(), 2);
         let now = Instant::now();
         state.available = true;
-        state.accept(&[10; SAMPLES * 2], false, now);
+        state.accept(&[10; FRAME * 2], false, now);
         state.idle(now + Duration::from_millis(55));
-        assert_eq!(state.filter.reference.len(), 4 * SAMPLES * 2);
-        assert!(state.filter.reference[SAMPLES * 2..]
-            .iter()
-            .all(|&s| s == 0));
-        assert!(state.process(&mut [0; SAMPLES], now + FRAME * 89) == Status::Active);
-        let mut dry = [12; SAMPLES];
+        assert_eq!(state.filter.reference.len(), 4 * FRAME * 2);
+        assert!(state.filter.reference[FRAME * 2..].iter().all(|&s| s == 0));
+        assert!(state.process(&mut [0; FRAME], now + FRAME_TIME * 89) == Status::Active);
+        let mut dry = [12; FRAME];
         assert!(state.process(&mut dry, now + TAIL) == Status::Waiting);
-        assert_eq!(dry, [12; SAMPLES]);
+        assert_eq!(dry, [12; FRAME]);
         assert_eq!(state.filter.resets, 1);
         state.idle(now + TAIL * 5);
         assert!(state.filter.reference.is_empty());
@@ -291,31 +293,31 @@ mod tests {
     fn discontinuity_during_signal_clears_alignment_but_silent_gaps_do_not() {
         let mut state = ReferenceState::new(Probe::default(), 1);
         let now = Instant::now();
-        state.accept(&[1; SAMPLES], true, now);
-        state.accept(&[2; SAMPLES], true, now + FRAME);
-        assert_eq!(state.filter.reference, [2; SAMPLES]);
+        state.accept(&[1; FRAME], true, now);
+        state.accept(&[2; FRAME], true, now + FRAME_TIME);
+        assert_eq!(state.filter.reference, [2; FRAME]);
         assert_eq!(state.filter.resets, 1);
-        state.accept(&SILENCE[..SAMPLES], true, now + FRAME * 2);
-        state.accept(&[3; SAMPLES], true, now + FRAME * 3);
+        state.accept(&SILENCE[..FRAME], true, now + FRAME_TIME * 2);
+        state.accept(&[3; FRAME], true, now + FRAME_TIME * 3);
         assert_eq!(state.filter.resets, 1);
-        assert_eq!(state.filter.reference.len(), 3 * SAMPLES);
+        assert_eq!(state.filter.reference.len(), 3 * FRAME);
     }
 
     #[test]
     fn device_reopen_discards_old_reference_and_bypasses_while_unavailable() {
         let mut state = ReferenceState::new(Probe::default(), 1);
-        let mut dry = [5; SAMPLES];
+        let mut dry = [5; FRAME];
         let now = Instant::now();
         state.available = true;
-        state.accept(&[1; SAMPLES], false, now);
+        state.accept(&[1; FRAME], false, now);
         state.disconnect();
         assert!(state.process(&mut dry, now) == Status::Bypass);
         state.available = true;
         assert!(state.process(&mut dry, now) == Status::Waiting);
-        assert_eq!(dry, [5; SAMPLES]);
-        state.accept(&[2; SAMPLES], false, now + FRAME);
-        assert!(state.process(&mut dry, now + FRAME) == Status::Active);
-        assert_eq!(dry, [7; SAMPLES]);
-        assert_eq!(state.filter.reference, [2; SAMPLES]);
+        assert_eq!(dry, [5; FRAME]);
+        state.accept(&[2; FRAME], false, now + FRAME_TIME);
+        assert!(state.process(&mut dry, now + FRAME_TIME) == Status::Active);
+        assert_eq!(dry, [7; FRAME]);
+        assert_eq!(state.filter.reference, [2; FRAME]);
     }
 }

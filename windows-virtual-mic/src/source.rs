@@ -1,10 +1,10 @@
+use lyaudio_virtual_mic::SAMPLE_RATE;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use usbip_audio::uac2::Uac2Streams;
 
-pub const RATE: u32 = 48_000;
-const START_FRAMES: usize = RATE as usize * 30 / 1000;
-const MAX_FRAMES: usize = RATE as usize / 10;
+const START_FRAMES: usize = SAMPLE_RATE as usize * 30 / 1000;
+const MAX_FRAMES: usize = SAMPLE_RATE as usize / 10;
 
 pub struct PcmQueue {
     frames: VecDeque<i16>,
@@ -29,20 +29,31 @@ impl PcmQueue {
         self.playing = false;
     }
 
-    pub fn push(&mut self, bytes: &[u8]) -> u16 {
+    pub fn push(&mut self, mut bytes: &[u8]) -> u16 {
         let mut peak = 0;
-        for &byte in bytes {
-            if let Some(low) = self.low_byte.take() {
-                if self.frames.len() == MAX_FRAMES {
-                    self.frames.pop_front();
-                }
-                let sample = i16::from_le_bytes([low, byte]);
-                self.frames.push_back(sample);
-                peak = peak.max(sample.unsigned_abs());
-            } else {
-                self.low_byte = Some(byte);
-            }
+        if let Some(low) = self.low_byte.take() {
+            let Some((&high, rest)) = bytes.split_first() else {
+                self.low_byte = Some(low);
+                return 0;
+            };
+            peak = self.push_samples(&[i16::from_le_bytes([low, high])]);
+            bytes = rest;
         }
+        let (pairs, tail) = bytes.as_chunks::<2>();
+        self.low_byte = tail.first().copied();
+        peak.max(self.extend(pairs.iter().map(|&pair| i16::from_le_bytes(pair))))
+    }
+
+    pub fn push_samples(&mut self, samples: &[i16]) -> u16 {
+        self.extend(samples.iter().copied())
+    }
+
+    fn extend(&mut self, samples: impl ExactSizeIterator<Item = i16> + Clone) -> u16 {
+        let peak = samples.clone().map(i16::unsigned_abs).max().unwrap_or(0);
+        let overflow = (self.frames.len() + samples.len()).saturating_sub(MAX_FRAMES);
+        let dropped = overflow.min(self.frames.len());
+        self.frames.drain(..dropped);
+        self.frames.extend(samples.skip(overflow - dropped));
         peak
     }
 
@@ -72,7 +83,7 @@ impl Uac2Streams for Source {
         match self {
             Self::Phone(queue) => queue.lock().unwrap().capture(samples),
             Self::Tone => {
-                const PERIOD: u64 = RATE as u64 / 1000;
+                const PERIOD: u64 = SAMPLE_RATE as u64 / 1000;
                 for (i, sample) in samples.iter_mut().enumerate() {
                     let phase = ((frame % PERIOD + i as u64) % PERIOD) as f64 / PERIOD as f64;
                     *sample =
@@ -129,6 +140,24 @@ mod tests {
         queue.push(&[1, 0]);
         queue.capture(&mut out);
         assert_eq!(out, [1 << 16]);
+    }
+
+    #[test]
+    fn oversized_push_keeps_the_newest_samples_and_reports_the_dropped_peak() {
+        let mut queue = PcmQueue::default();
+        queue.push_samples(&[7; 100]);
+        let mut samples: Vec<i16> = (0..MAX_FRAMES as i16 + 50).collect();
+        samples[3] = i16::MIN;
+        let bytes: Vec<_> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
+        assert_eq!(queue.push(&bytes[..1]), 0);
+        assert_eq!(queue.push(&[]), 0);
+        assert_eq!(queue.push(&bytes[1..]), 1 << 15);
+        assert_eq!(queue.frames.len(), MAX_FRAMES);
+        assert!(queue.frames.iter().copied().eq(50..MAX_FRAMES as i16 + 50));
+        assert_eq!(queue.push_samples(&[-9, 4]), 9);
+        assert_eq!(queue.frames.len(), MAX_FRAMES);
+        assert_eq!(queue.frames.back(), Some(&4));
+        assert_eq!(queue.frames.front(), Some(&52));
     }
 
     #[test]

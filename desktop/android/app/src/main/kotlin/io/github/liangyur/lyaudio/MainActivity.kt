@@ -43,6 +43,16 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        AudioState.visible = true
+    }
+
+    override fun onStop() {
+        AudioState.visible = false
+        super.onStop()
+    }
+
     private fun onMethod(call: MethodCall, result: MethodChannel.Result) {
         try {
             when (call.method) {
