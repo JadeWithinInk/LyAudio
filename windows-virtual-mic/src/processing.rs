@@ -16,14 +16,14 @@ impl Frames {
         }
     }
 
-    fn push(&mut self, mut input: &[u8], mut frame: impl FnMut(&mut [u8; SAMPLES * 2])) {
+    fn push(&mut self, mut input: &[u8], mut frame: impl FnMut(&[u8; SAMPLES * 2])) {
         while !input.is_empty() {
             let n = input.len().min(self.bytes.len() - self.filled);
             self.bytes[self.filled..self.filled + n].copy_from_slice(&input[..n]);
             self.filled += n;
             input = &input[n..];
             if self.filled == self.bytes.len() {
-                frame(&mut self.bytes);
+                frame(&self.bytes);
                 self.filled = 0;
             }
         }
@@ -61,10 +61,7 @@ impl MicProcessing {
             if let Some(denoiser) = &mut self.denoiser {
                 denoiser.process(&mut samples);
             }
-            for (pair, s) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(samples) {
-                *pair = s.to_le_bytes();
-            }
-            peak = peak.max(queue.lock().unwrap().push(bytes));
+            peak = peak.max(queue.lock().unwrap().push_samples(&samples));
         });
         peak
     }

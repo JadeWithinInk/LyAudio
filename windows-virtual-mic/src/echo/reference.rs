@@ -13,6 +13,9 @@ const FRAME: Duration = Duration::from_millis(10);
 const TAIL: Duration = Duration::from_millis(900);
 const SLACK: Duration = Duration::from_millis(20);
 const DEVICE_CHECK: Duration = Duration::from_millis(500);
+// Sleep keeps its 5 ms on Windows; a parked wait rounds up to the 15.6 ms timer tick.
+#[cfg(windows)]
+const POLL: Duration = Duration::from_millis(5);
 const SILENCE: [i16; SAMPLES * 2] = [0; SAMPLES * 2];
 
 trait Filter {
@@ -228,7 +231,7 @@ fn stream(
         })?;
         if !received {
             state.lock().unwrap().idle(Instant::now());
-            thread::park_timeout(Duration::from_millis(5));
+            thread::sleep(POLL);
         }
     }
     Ok(())
