@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -418,41 +416,12 @@ class _InputMeter extends StatelessWidget {
       child: ValueListenableBuilder<double?>(
         valueListenable: state.peak,
         builder: (c, peak, _) {
-          const segments = 22;
-          final db = peak == null || peak == 0
-              ? double.negativeInfinity
-              : 20 * math.log(peak) / math.ln10;
-          final filled = ((db.clamp(-60, 0) + 60) / 60 * segments).round();
-          final value = peak == null
-              ? '—'
-              : db.isFinite
-              ? db.toStringAsFixed(1)
-              : '−∞';
           const label = Text('输入电平', style: TextStyle(fontSize: 14));
-          final readout = Text('$value dBFS', style: mono(c, size: 14));
-          final scale = ExcludeSemantics(
-            child: Row(
-              children: [
-                for (var i = 0; i < segments; i++)
-                  Expanded(
-                    child: Container(
-                      margin: EdgeInsets.only(right: i == segments - 1 ? 0 : 2),
-                      height: 13,
-                      decoration: BoxDecoration(
-                        color: i >= filled
-                            ? s.high
-                            : i == segments - 1
-                            ? s.ng
-                            : i >= segments - 4
-                            ? s.warn
-                            : s.cyan,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+          final readout = Text(
+            '${LevelMeter.readout(peak)} dBFS',
+            style: mono(c, size: 14),
           );
+          final scale = LevelMeter(peak: peak, segments: 22, height: 13);
           return LayoutBuilder(
             builder: (context, bounds) => bounds.maxWidth >= 300
                 ? Row(

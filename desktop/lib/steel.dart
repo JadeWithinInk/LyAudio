@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'qing_steel_tokens.dart';
@@ -5,8 +7,12 @@ import 'qing_steel_tokens.dart';
 export 'qing_steel_tokens.dart';
 
 class Steel {
-  Steel(this.light);
+  Steel._(this.light);
+  factory Steel(bool light) => light ? _bright : _dim;
+  static final _dim = Steel._(false), _bright = Steel._(true);
   final bool light;
+  late final ThemeData _theme = _buildTheme();
+  ThemeData theme() => _theme;
   QingSteelPalette get palette => light ? QingSteel.light : QingSteel.dark;
   Color get surface => palette.surface;
   Color get low => palette.surfaceLow;
@@ -27,7 +33,7 @@ class Steel {
   Color get ng => palette.ng;
   static Steel of(BuildContext c) =>
       Steel(Theme.of(c).brightness == Brightness.light);
-  ThemeData theme() {
+  ThemeData _buildTheme() {
     final scheme =
         ColorScheme.fromSeed(
           seedColor: QingSteel.seed,
@@ -97,6 +103,8 @@ class Steel {
   }
 }
 
+final _monoFallback = [...QingSteel.mono.skip(1), ...QingSteel.sans];
+
 TextStyle mono(
   BuildContext c, {
   double size = 13,
@@ -104,7 +112,7 @@ TextStyle mono(
   FontWeight weight = FontWeight.w400,
 }) => TextStyle(
   fontFamily: QingSteel.mono.first,
-  fontFamilyFallback: [...QingSteel.mono.skip(1), ...QingSteel.sans],
+  fontFamilyFallback: _monoFallback,
   fontFeatures: const [FontFeature.tabularFigures()],
   fontSize: size,
   color: color ?? Steel.of(c).ink,
@@ -184,30 +192,6 @@ class Pill extends StatelessWidget {
         Text(
           text,
           style: TextStyle(color: Steel.of(context).ink, fontSize: 12),
-        ),
-      ],
-    ),
-  );
-}
-
-class DataRowItem extends StatelessWidget {
-  const DataRowItem(this.label, this.value, {super.key, this.numeric = false});
-  final String label, value;
-  final bool numeric;
-  @override
-  Widget build(BuildContext c) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 6),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: TextStyle(fontSize: 12, color: Steel.of(c).muted)),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            value,
-            textAlign: TextAlign.right,
-            style: numeric ? mono(c) : const TextStyle(fontSize: 13),
-          ),
         ),
       ],
     ),
@@ -340,4 +324,100 @@ class ChoiceField<T> extends StatelessWidget {
       ],
     );
   }
+}
+
+class LevelMeter extends StatelessWidget {
+  const LevelMeter({
+    super.key,
+    required this.peak,
+    required this.segments,
+    this.height = 12,
+  });
+  final double? peak;
+  final int segments;
+  final double height;
+
+  static const floor = -60.0, warnFrom = -12.0, clipFrom = -3.0;
+
+  static double decibels(double? peak) => peak == null || peak == 0
+      ? double.negativeInfinity
+      : 20 * math.log(peak) / math.ln10;
+
+  static String readout(double? peak) {
+    final db = decibels(peak);
+    return peak == null
+        ? '—'
+        : db.isFinite
+        ? db.toStringAsFixed(1)
+        : '−∞';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Steel.of(context);
+    final level = (decibels(peak).clamp(floor, 0) - floor) / -floor;
+    return RepaintBoundary(
+      child: CustomPaint(
+        size: Size(double.infinity, height),
+        painter: _LevelPainter(
+          filled: (level * segments).round(),
+          segments: segments,
+          idle: s.high,
+          normal: s.cyan,
+          warn: s.warn,
+          clip: s.ng,
+        ),
+      ),
+    );
+  }
+}
+
+class _LevelPainter extends CustomPainter {
+  const _LevelPainter({
+    required this.filled,
+    required this.segments,
+    required this.idle,
+    required this.normal,
+    required this.warn,
+    required this.clip,
+  });
+  final int filled, segments;
+  final Color idle, normal, warn, clip;
+  static const _gap = 2.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final width = (size.width - _gap * (segments - 1)) / segments;
+    final step = -LevelMeter.floor / segments;
+    final paint = Paint();
+    for (var i = 0; i < segments; i++) {
+      final from = LevelMeter.floor + i * step;
+      paint.color = i >= filled
+          ? idle
+          : from >= LevelMeter.clipFrom
+          ? clip
+          : from >= LevelMeter.warnFrom
+          ? warn
+          : normal;
+      canvas.drawRRect(
+        RRect.fromLTRBR(
+          i * (width + _gap),
+          0,
+          i * (width + _gap) + width,
+          size.height,
+          const Radius.circular(2),
+        ),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LevelPainter old) =>
+      old.filled != filled ||
+      old.segments != segments ||
+      old.idle != idle ||
+      old.normal != normal ||
+      old.warn != warn ||
+      old.clip != clip;
 }

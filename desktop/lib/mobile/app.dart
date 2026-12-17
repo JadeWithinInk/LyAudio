@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -443,7 +442,6 @@ class _Meter extends StatelessWidget {
   final PhoneRoute route;
   @override
   Widget build(BuildContext c) {
-    final s = Steel.of(c);
     return SteelCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -451,16 +449,6 @@ class _Meter extends StatelessWidget {
           ValueListenableBuilder<double?>(
             valueListenable: desk.peak,
             builder: (c, value, _) {
-              final peak = value;
-              final db = peak == null || peak == 0
-                  ? double.negativeInfinity
-                  : 20 * math.log(peak) / math.ln10;
-              final n = ((db.clamp(-60, 0) + 60) / 60 * 28).round();
-              final number = peak == null
-                  ? '—'
-                  : db.isFinite
-                  ? db.toStringAsFixed(1)
-                  : '−∞';
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -476,33 +464,13 @@ class _Meter extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        '$number dBFS',
+                        '${LevelMeter.readout(value)} dBFS',
                         style: mono(c, size: 15, weight: FontWeight.w600),
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      for (int i = 0; i < 28; i++)
-                        Expanded(
-                          child: Container(
-                            height: 12,
-                            margin: const EdgeInsets.only(right: 2),
-                            decoration: BoxDecoration(
-                              color: i >= n
-                                  ? s.high
-                                  : i >= 26
-                                  ? s.ng
-                                  : i >= 22
-                                  ? s.warn
-                                  : s.cyan,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+                  LevelMeter(peak: value, segments: 28),
                 ],
               );
             },

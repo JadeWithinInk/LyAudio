@@ -117,6 +117,10 @@ class PhoneDesk extends ChangeNotifier {
     }
   }
 
+  static final _numeric = RegExp(r'^[0-9.]+$');
+  static final _label = RegExp(
+    r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$',
+  );
   static bool validPort(int value) => isPlaybackPort(value);
   static bool validHost(String text) {
     final value = text.trim();
@@ -127,14 +131,8 @@ class PhoneDesk extends ChangeNotifier {
           ip.address != '0.0.0.0' &&
           ip.address != '255.255.255.255';
     }
-    if (RegExp(r'^[0-9.]+$').hasMatch(value)) return false;
-    return value
-        .split('.')
-        .every(
-          (s) =>
-              RegExp(r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$')
-                  .hasMatch(s),
-        );
+    if (_numeric.hasMatch(value)) return false;
+    return value.split('.').every(_label.hasMatch);
   }
 
   Future<void> sync() async {
