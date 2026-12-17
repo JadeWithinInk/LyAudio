@@ -86,6 +86,7 @@ void main() {
       reuseAddress: false,
     );
     final port = reserve.port;
+    final reserveClosed = reserve.listen(null).asFuture<void>();
     final responder = LanDiscoveryResponder(discoveryPort: port);
     addTearDown(responder.stop);
     await expectLater(
@@ -97,6 +98,7 @@ void main() {
       throwsA(isA<SocketException>()),
     );
     reserve.close();
+    await reserveClosed;
 
     await Future.wait([
       responder.configure(
@@ -128,5 +130,34 @@ void main() {
       reuseAddress: false,
     );
     released.close();
+  });
+
+  test('address switches wait for the previous listener to free the discovery port', () async {
+    final probe = await RawDatagramSocket.bind(
+      InternetAddress.anyIPv4,
+      0,
+      reuseAddress: false,
+    );
+    final port = probe.port;
+    final probeClosed = probe.listen(null).asFuture<void>();
+    probe.close();
+    await probeClosed;
+    final responder = LanDiscoveryResponder(discoveryPort: port);
+    addTearDown(responder.stop);
+    for (var i = 0; i < 3000; i++) {
+      await responder.configure(
+        address: i.isEven ? '127.0.0.1' : '127.0.0.2',
+        prefixLength: 8,
+        playbackPort: 5001,
+      );
+      expect(responder.boundPort, port);
+    }
+    responder.stop();
+    await responder.configure(
+      address: '127.0.0.1',
+      prefixLength: 8,
+      playbackPort: 5001,
+    );
+    expect((await query(port))!.address.address, '127.0.0.1');
   });
 }

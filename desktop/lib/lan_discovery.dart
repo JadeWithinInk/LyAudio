@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -10,6 +11,7 @@ class LanDiscoveryResponder {
 
   final int discoveryPort;
   static const _query = 'LYFIND01';
+  static const _releaseTimeout = Duration(seconds: 2);
 
   RawDatagramSocket? _listener;
   RawDatagramSocket? _replySocket;
@@ -18,6 +20,7 @@ class LanDiscoveryResponder {
   List<int> _reply = const [];
   int _generation = 0;
   Future<void> _pending = Future<void>.value();
+  Future<void> _released = Future<void>.value();
 
   int? get boundPort => _listener?.port;
 
@@ -48,6 +51,8 @@ class LanDiscoveryResponder {
     if (_address == selected && _listener != null) return;
     _closeSockets();
     final next = _pending.then((_) async {
+      // close() returns before the OS frees the discovery port; binding it earlier fails.
+      await _released.timeout(_releaseTimeout, onTimeout: () {});
       if (generation != _generation) return;
       RawDatagramSocket? response;
       RawDatagramSocket? listener;
@@ -68,6 +73,8 @@ class LanDiscoveryResponder {
         _listener = listener;
         _replySocket = response;
         final socket = listener;
+        final released = Completer<void>();
+        _released = released.future;
         socket.listen(
           (event) {
             if (event == RawSocketEvent.read && identical(socket, _listener)) {
@@ -78,13 +85,22 @@ class LanDiscoveryResponder {
             if (identical(socket, _listener)) _closeSockets();
           },
           onDone: () {
+            released.complete();
             if (identical(socket, _listener)) _closeSockets();
           },
-          cancelOnError: true,
         );
       } finally {
-        if (!identical(_listener, listener)) listener?.close();
         if (!identical(_replySocket, response)) response?.close();
+        if (listener != null && !identical(_listener, listener)) {
+          final discarded = Completer<void>();
+          listener.listen(
+            null,
+            onError: (Object _) {},
+            onDone: discarded.complete,
+          );
+          listener.close();
+          await discarded.future.timeout(_releaseTimeout, onTimeout: () {});
+        }
       }
     });
     _pending = next.catchError((Object _) {});
