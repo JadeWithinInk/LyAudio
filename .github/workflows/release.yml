@@ -3,13 +3,28 @@ name: LyAudio Windows and Android
 on:
   push:
     tags: ['lyaudio-v*']
+    branches: [main]
+    paths:
+      - desktop/**
+      - windows-virtual-mic/**
+      - protos/**
+      - LICENSE
+      - scripts/build-windows-desktop.ps1
+      - scripts/sign-android-apk.sh
+      - .github/workflows/release.yml
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
 permissions:
   contents: read
 
 env:
   FLUTTER_VERSION: '3.47.8'
+  ANDROID_CERT_SHA256: F833035966DD83024AA58DC7A09304EF4ABC35519152E9C82A8906B303ACBACF
+  ARTIFACT_RETENTION_DAYS: ${{ github.ref_type == 'tag' && 30 || 7 }}
 
 jobs:
   version:
@@ -21,12 +36,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: desktop/pubspec.yaml
+          sparse-checkout-cone-mode: false
       - id: version
         run: |
           version=$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$/\1/p' desktop/pubspec.yaml)
           test -n "$version"
           if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "lyaudio-v$version" ]]; then
-            echo "Expected tag lyaudio-v$version for this checkout" >&2
+            echo "::error::Tag $GITHUB_REF_NAME does not match desktop/pubspec.yaml version $version"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -35,6 +52,9 @@ jobs:
     needs: version
     runs-on: windows-2022
     timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,14 +63,17 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-      - name: Cache Cargo downloads
+      - id: rust
+        run: '"version=$((rustc -V) -replace ''[^\w.]+'', ''-'')" >> $env:GITHUB_OUTPUT'
+      - name: Cache Cargo downloads and build output
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('windows-virtual-mic/Cargo.lock') }}
+            windows-virtual-mic/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('windows-virtual-mic/Cargo.lock') }}
       - name: Test native audio engines
         run: cargo test --locked --manifest-path windows-virtual-mic/Cargo.toml
       - name: Build desktop and native engines
@@ -65,12 +88,13 @@ jobs:
             if (!(Test-Path -LiteralPath (Join-Path $bundle $item))) { throw "Missing $item" }
           }
           if (Test-Path -LiteralPath (Join-Path $bundle 'lyaudio_aec.dll')) { throw 'Stale AEC DLL in the release bundle' }
-          Compress-Archive -Path "$bundle/*" -DestinationPath "LyAudio-$env:VERSION-windows-x64.zip"
+          Compress-Archive -Path "$bundle/*" -DestinationPath "LyAudio-Windows-x64-$env:VERSION.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lyaudio-windows
-          path: LyAudio-*-windows-x64.zip
+          path: LyAudio-Windows-x64-*.zip
           compression-level: 0
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
           if-no-files-found: error
 
   android:
@@ -88,6 +112,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            desktop/android/**/*.gradle*
+            desktop/android/gradle/wrapper/gradle-wrapper.properties
           problem-matcher: true
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
@@ -100,23 +128,50 @@ jobs:
       - name: Test Android audio protocol and discovery
         working-directory: desktop/android
         run: ./gradlew :app:testReleaseUnitTest
-      - name: Verify and name development-signed APK
+      - name: Self-test release signing with a throwaway key
+        env:
+          ANDROID_KEYSTORE_PASSWORD: throwaway
+          ANDROID_KEY_ALIAS: throwaway
+        run: |
+          ks="$RUNNER_TEMP/throwaway.jks"
+          keytool -genkeypair -keystore "$ks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 1 -dname CN=throwaway -noprompt
+          export ANDROID_KEYSTORE_BASE64=$(base64 -w0 "$ks")
+          export ANDROID_CERT_SHA256=$(keytool -exportcert -keystore "$ks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          out="$RUNNER_TEMP/self-test.apk"
+          bash ../scripts/sign-android-apk.sh build/app/outputs/flutter-apk/app-release.apk "$out"
+          if ANDROID_CERT_SHA256=00 bash ../scripts/sign-android-apk.sh build/app/outputs/flutter-apk/app-release.apk "$out" >/dev/null 2>&1; then
+            echo "::error::Signer accepted a mismatched certificate" >&2
+            exit 1
+          fi
+          rm -f "$ks" "$out"
+      - name: Sign, verify and name APK
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           apk=build/app/outputs/flutter-apk/app-release.apk
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          "$signer" verify --verbose "$apk"
-          cp "$apk" "LyAudio-$VERSION-android-dev-signed.apk"
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
+            bash ../scripts/sign-android-apk.sh "$apk" "LyAudio-Android-$VERSION.apk"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not configured; the APK keeps the development signature and cannot upgrade a release install"
+            signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+            "$signer" verify --verbose "$apk"
+            cp "$apk" "LyAudio-Android-$VERSION-dev-signed.apk"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lyaudio-android
-          path: desktop/LyAudio-*-android-dev-signed.apk
+          path: desktop/LyAudio-Android-*.apk
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
           if-no-files-found: error
 
   release:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [windows, android]
+    if: github.ref_type == 'tag'
+    needs: [version, windows, android]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -131,15 +186,26 @@ jobs:
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           sha256sum *.zip *.apk > SHA256SUMS.txt
           tag="$GITHUB_REF_NAME"
+          apk=$(ls *.apk)
+          if [[ "$apk" == *dev-signed* ]]; then
+            apk_note="\`$apk\` 使用开发签名，仅供本地测试，不能覆盖安装正式版。"
+          else
+            apk_note="安装 \`$apk\`，可直接覆盖升级。Android 正式签名证书的 SHA-256 指纹为 \`$ANDROID_CERT_SHA256\`。"
+          fi
+          cat > notes.md <<EOF
+          - **Windows x64**：下载 \`LyAudio-Windows-x64-$VERSION.zip\`，完整解压后运行 \`LyAudio.exe\`。手机麦克风需要先安装 [usbip-win2 0.9.8.1](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1)。
+          - **Android**：$apk_note
+          - 下载文件可用 \`SHA256SUMS.txt\` 校验。
+          EOF
           if draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
-            test "$draft" = true || { echo "Release is already published" >&2; exit 1; }
+            test "$draft" = true || { echo "::error::Release $tag is already published" >&2; exit 1; }
             gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber *.zip *.apk SHA256SUMS.txt
           else
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-              --title "LyAudio ${tag#lyaudio-v}" \
-              --notes 'Windows x64 请解压完整目录后运行 LyAudio.exe。Android APK 使用开发签名，供本地安装测试。' \
+              --title "LyAudio $VERSION" --notes-file notes.md --generate-notes \
               *.zip *.apk SHA256SUMS.txt
           fi
