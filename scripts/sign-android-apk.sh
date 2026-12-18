@@ -20,7 +20,7 @@ base64 -d <<<"$ANDROID_KEYSTORE_BASE64" >"$keystore"
 "$signer" verify --verbose "$output"
 
 certs=$("$signer" verify --print-certs "$output")
-actual=$(sed -nE 's/^Signer[^:]* certificate SHA-256 digest: ([0-9a-fA-F]+)\s*$/\1/p' <<<"$certs" | tr a-f A-F | sort -u)
+actual=$(sed -nE 's/.*[Ss]igner.*certificate SHA-256 digest: ([0-9a-fA-F]+).*/\1/p' <<<"$certs" | tr a-f A-F | sort -u)
 expected=$(tr -d ': ' <<<"$ANDROID_CERT_SHA256" | tr a-f A-F)
 if [[ "$actual" != "$expected" ]]; then
   echo "$certs" >&2
