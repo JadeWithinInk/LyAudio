@@ -10,6 +10,7 @@ on:
       - scripts/build-windows-*.ps1
       - .github/workflows/pr.yml
       - .github/workflows/release.yml
+      - scripts/sign-android-apk.sh
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
@@ -22,6 +23,9 @@ jobs:
   windows:
     runs-on: windows-2022
     timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: never
     defaults:
       run:
         working-directory: windows-virtual-mic
@@ -30,14 +34,17 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo fmt --all --check
-      - name: Cache Cargo downloads
+      - id: rust
+        run: '"version=$((rustc -V) -replace ''[^\w.]+'', ''-'')" >> $env:GITHUB_OUTPUT'
+      - name: Cache Cargo downloads and build output
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('windows-virtual-mic/Cargo.lock') }}
+            windows-virtual-mic/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('windows-virtual-mic/Cargo.lock') }}
       - run: cargo test --locked
 
   android:
@@ -62,6 +69,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            desktop/android/**/*.gradle*
+            desktop/android/gradle/wrapper/gradle-wrapper.properties
           problem-matcher: true
       - name: Test Android audio protocol and discovery
         working-directory: desktop/android
