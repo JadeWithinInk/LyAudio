@@ -19,9 +19,11 @@ base64 -d <<<"$ANDROID_KEYSTORE_BASE64" >"$keystore"
   --v4-signing-enabled false --out "$output" "$input"
 "$signer" verify --verbose "$output"
 
-actual=$("$signer" verify --print-certs "$output" | sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p')
-expected=$(tr -d ': ' <<<"$ANDROID_CERT_SHA256")
-if [[ "${actual^^}" != "${expected^^}" ]]; then
+certs=$("$signer" verify --print-certs "$output")
+actual=$(sed -nE 's/^Signer[^:]* certificate SHA-256 digest: ([0-9a-fA-F]+)\s*$/\1/p' <<<"$certs" | tr a-f A-F | sort -u)
+expected=$(tr -d ': ' <<<"$ANDROID_CERT_SHA256" | tr a-f A-F)
+if [[ "$actual" != "$expected" ]]; then
+  echo "$certs" >&2
   echo "::error::APK signer certificate ${actual:-<none>} does not match $expected" >&2
   rm -f "$output"
   exit 1
