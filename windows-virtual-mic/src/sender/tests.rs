@@ -3,15 +3,18 @@ use std::net::Ipv4Addr;
 use Encoding::{Float32, Signed16, Signed24, Signed32, Unsigned8};
 
 fn loopback_server() -> Server {
-    Server::bind(
-        SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
-        Format {
-            encoding: Signed24,
-            channels: 2,
-            sample_rate: 48000,
-        },
-    )
-    .unwrap()
+    let format = Format {
+        encoding: Signed24,
+        channels: 2,
+        sample_rate: 48000,
+    };
+    // Windows can reserve UDP ports that TCP still hands out, so start from a port UDP accepts.
+    (0..20)
+        .find_map(|_| {
+            let port = phone_socket().local_addr().unwrap().port();
+            Server::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port), format).ok()
+        })
+        .expect("no loopback port is free for both TCP and UDP")
 }
 
 fn pump_until(
