@@ -306,35 +306,6 @@ class _FlowPainter extends CustomPainter {
       old.color != color || old.solid != solid;
 }
 
-class Pill extends StatelessWidget {
-  const Pill(this.text, this.color, {super.key});
-  final String text;
-  final Color color;
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-    decoration: BoxDecoration(
-      color: Steel.of(context).high,
-      borderRadius: BorderRadius.circular(QingSteel.radiusFull),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 7,
-          height: 7,
-          decoration: BoxDecoration(shape: BoxShape.circle, color: color),
-        ),
-        const SizedBox(width: 6),
-        Text(
-          text,
-          style: TextStyle(color: Steel.of(context).ink, fontSize: 12),
-        ),
-      ],
-    ),
-  );
-}
-
 class SettingsRow extends StatelessWidget {
   const SettingsRow({
     super.key,
