@@ -12,7 +12,7 @@ on:
       - .github/workflows/checks.yml
       - .github/workflows/pr.yml
       - .github/workflows/release.yml
-      - scripts/sign-android-apk.sh
+      - scripts/*.sh
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}

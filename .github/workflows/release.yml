@@ -11,7 +11,9 @@ on:
       - LICENSE
       - scripts/build-windows-desktop.ps1
       - scripts/sign-android-apk.sh
+      - scripts/release-version.sh
       - .github/actions/**
+      - .github/workflows/checks.yml
       - .github/workflows/release.yml
   workflow_dispatch:
 
@@ -27,29 +29,10 @@ env:
   ARTIFACT_RETENTION_DAYS: ${{ github.ref_type == 'tag' && 30 || 7 }}
 
 jobs:
-  version:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: desktop/pubspec.yaml
-          sparse-checkout-cone-mode: false
-      - id: version
-        run: |
-          version=$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$/\1/p' desktop/pubspec.yaml)
-          test -n "$version"
-          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "lyaudio-v$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match desktop/pubspec.yaml version $version"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+  checks:
+    uses: ./.github/workflows/checks.yml
 
   windows:
-    needs: version
     runs-on: windows-2022
     timeout-minutes: 45
     env:
@@ -59,17 +42,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: version
+        shell: bash
+        run: |
+          version=$(bash scripts/release-version.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-flutter
       - uses: ./.github/actions/cargo-cache
         with:
-          scope: desktop
-      - name: Test native audio engines
-        run: cargo test --locked --manifest-path windows-virtual-mic/Cargo.toml
+          scope: release
       - name: Build desktop and native engines
         run: ./scripts/build-windows-desktop.ps1
       - name: Package complete Windows bundle
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           $bundle = 'desktop/build/windows/x64/runner/Release'
           $required = @('LyAudio.exe', 'LyAudioMic.exe', 'LyAudioSender.exe', 'flutter_windows.dll', 'data/app.so', 'data/icudtl.dat', 'data/flutter_assets', 'licenses/LyAudio.txt', 'licenses/SpeexDSP/COPYING', 'licenses/SpeexDSP/NOTICE')
@@ -87,7 +73,6 @@ jobs:
           if-no-files-found: error
 
   android:
-    needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -97,6 +82,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: version
+        shell: bash
+        working-directory: .
+        run: |
+          version=$(bash scripts/release-version.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -111,8 +102,6 @@ jobs:
           problem-matcher: true
       - uses: ./.github/actions/setup-flutter
       - run: flutter pub get --enforce-lockfile
-      - run: flutter analyze --no-pub
-      - run: flutter test --no-pub
       - run: flutter build apk --release --no-pub
       - name: Test Android audio protocol and discovery
         working-directory: desktop/android
@@ -136,7 +125,7 @@ jobs:
           rm -f "$ks" "$out"
       - name: Sign, verify and name APK
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -160,7 +149,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [version, windows, android]
+    needs: [checks, windows, android]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -175,10 +164,10 @@ jobs:
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.version.outputs.version }}
         run: |
           sha256sum *.zip *.apk > SHA256SUMS.txt
           tag="$GITHUB_REF_NAME"
+          VERSION="${tag#lyaudio-v}"
           apk=$(ls *.apk)
           if [[ "$apk" == *dev-signed* ]]; then
             apk_note="\`$apk\` 使用开发签名，仅供本地测试，不能覆盖安装正式版。"
