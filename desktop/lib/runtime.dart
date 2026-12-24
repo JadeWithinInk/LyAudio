@@ -4,6 +4,10 @@ import 'dart:io';
 
 import 'lan_discovery.dart';
 
+const usbipInstaller = 'USBip-0.9.8.1-x64.exe';
+const usbipReleasePage =
+    'https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1';
+
 enum RouteKind { microphone, computer }
 
 enum AecBackend { sonora, speex }
@@ -64,6 +68,7 @@ abstract interface class DesktopRuntime {
   Future<void> advertise(Adapter? adapter, int port);
   void stopDiscovery();
   Future<bool> foreignMic();
+  Future<void> openUrl(String url);
   Future<AudioProcess> start(
     RouteKind route,
     String address,
@@ -140,6 +145,15 @@ class WindowsRuntime implements DesktopRuntime {
     final tmp = File('${file.path}.$pid.tmp');
     await tmp.writeAsString(jsonEncode(preferences), flush: true);
     await tmp.rename(file.path);
+  }
+
+  @override
+  Future<void> openUrl(String url) async {
+    final result = await Process.run(systemExe('rundll32.exe'), [
+      'url.dll,FileProtocolHandler',
+      url,
+    ]);
+    if (result.exitCode != 0) throw StateError('无法打开浏览器');
   }
 
   @override

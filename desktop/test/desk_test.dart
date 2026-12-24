@@ -37,7 +37,9 @@ class FakeChild implements AudioProcess {
 
 class FakeRuntime implements DesktopRuntime {
   static const addr = '192.168.1.10';
-  bool external = false;
+  bool external = false, usbClient = true, driver = true;
+  bool failOpen = false, failAdvertise = false;
+  final opened = <String>[];
   List<Adapter> adapters = const [Adapter(addr, 'Ethernet')];
   final advertised = <(String?, int)>[];
   bool discoveryClosed = false;
@@ -46,6 +48,7 @@ class FakeRuntime implements DesktopRuntime {
   @override
   Future<void> advertise(Adapter? adapter, int port) async {
     advertised.add((adapter?.address, port));
+    if (failAdvertise) throw StateError('port in use');
   }
 
   @override
@@ -62,11 +65,17 @@ class FakeRuntime implements DesktopRuntime {
     adapters: adapters,
     mic: true,
     server: true,
-    usbClient: true,
-    driver: true,
+    usbClient: usbClient,
+    driver: driver,
     otherMic: external,
     endpoints: const [Endpoint('device1', 'Local playback')],
   );
+  @override
+  Future<void> openUrl(String url) async {
+    if (failOpen) throw StateError('no browser');
+    opened.add(url);
+  }
+
   @override
   Future<Map<String, dynamic>> load() async => saved;
   @override
@@ -568,6 +577,89 @@ void main() {
     expect(b.port, 60000);
     b.configure(serverPort: 65528);
     expect(b.port, 65528);
+  });
+  testWidgets('missing driver shows setup steps until detection succeeds', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1100, 720);
+    addTearDown(tester.view.reset);
+    final rt = FakeRuntime()..driver = false;
+    final desk = DeskController(rt);
+    await tester.pumpWidget(LyAudioApp(controller: desk));
+    await tester.pumpAndSettle();
+    expect(find.text('先安装虚拟麦克风驱动'), findsOneWidget);
+    expect(find.text('开始接收'), findsNothing);
+    expect(find.text('已就绪'), findsNWidgets(2));
+    expect(find.text('未找到'), findsOneWidget);
+    expect(find.textContaining(usbipInstaller), findsOneWidget);
+    expect(find.text('「电脑声音」不需要这个驱动，现在就能使用。'), findsOneWidget);
+
+    await tester.tap(find.text('打开下载页'));
+    await tester.pumpAndSettle();
+    expect(rt.opened, [usbipReleasePage]);
+    rt.failOpen = true;
+    await tester.tap(find.text('打开下载页'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(usbipReleasePage), findsOneWidget);
+
+    tester.view.physicalSize = const Size(480, 640);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.ensureVisible(find.text('重新检测'));
+    await tester.tap(find.text('重新检测'));
+    await tester.pumpAndSettle();
+    expect(find.text('先安装虚拟麦克风驱动'), findsOneWidget);
+    rt.driver = true;
+    await tester.ensureVisible(find.text('重新检测'));
+    await tester.tap(find.text('重新检测'));
+    await tester.pumpAndSettle();
+    expect(find.text('先安装虚拟麦克风驱动'), findsNothing);
+    expect(find.text('开始接收'), findsOneWidget);
+  });
+  testWidgets('waiting sessions tell the user what to do on the phone', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1100, 720);
+    addTearDown(tester.view.reset);
+    final rt = FakeRuntime();
+    final desk = DeskController(rt);
+    await tester.pumpWidget(LyAudioApp(controller: desk));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开始接收'));
+    await tester.pumpAndSettle();
+    const micHint = '在手机上打开 LyAudio 的「手机麦克风」，选择「studio」，再点「开始发送」';
+    expect(find.text(micHint), findsNothing);
+    final mic = rt.processes[RouteKind.microphone]!;
+    mic.event({'event': 'ready'});
+    await tester.pumpAndSettle();
+    expect(find.text(micHint), findsOneWidget);
+    expect(find.text('手机找不到这台电脑？手动填写'), findsOneWidget);
+    rt.failAdvertise = true;
+    await desk.refresh();
+    await tester.pumpAndSettle();
+    expect(find.text(micHint), findsNothing);
+    expect(find.textContaining('填写下方地址'), findsOneWidget);
+    rt.failAdvertise = false;
+    await desk.refresh();
+    mic.event({'event': 'connected', 'peer': '192.168.1.20:3881'});
+    await tester.pumpAndSettle();
+    expect(find.text(micHint), findsNothing);
+    expect(find.text('手机找不到这台电脑？手动填写'), findsNothing);
+
+    await tester.tap(find.text('电脑声音').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开始发送'));
+    await tester.pumpAndSettle();
+    rt.processes[RouteKind.computer]!.event({'event': 'ready'});
+    await tester.pumpAndSettle();
+    expect(
+      find.text('在手机上打开 LyAudio 的「电脑声音」，选择「studio」，再点「开始收听」'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
   });
   testWidgets(
     'LAN picker aligns to its field and distinguishes automatic and manual',

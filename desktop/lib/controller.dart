@@ -181,6 +181,23 @@ class DeskController extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool get needsUsbip {
+    final info = host;
+    return info != null &&
+        !mic.busy &&
+        !externalMic &&
+        !(info.usbClient && info.driver);
+  }
+
+  Future<void> openDriverPage() async {
+    try {
+      await runtime.openUrl(usbipReleasePage);
+    } catch (_) {
+      notice = '无法打开浏览器，请手动访问 $usbipReleasePage';
+      if (!closing) notifyListeners();
+    }
+  }
+
   String? unavailable(RouteKind route) {
     final info = host;
     if (info == null) return '正在检测本机环境';
