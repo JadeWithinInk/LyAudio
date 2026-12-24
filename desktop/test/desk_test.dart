@@ -348,7 +348,7 @@ void main() {
       await tester.pumpWidget(LyAudioApp(controller: desk));
       await tester.pumpAndSettle();
       expect(find.text('${FakeRuntime.addr}:65529'), findsOneWidget);
-      final phone = find.text('手机');
+      final phone = find.text('手机（未连接）');
       final microphone = find.text('LyAudio Microphone');
       expect(
         tester.getCenter(phone).dx,
@@ -390,7 +390,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(desk.endpoint, 'default');
       expect(desk.echoReference, 'device1');
-      await tester.ensureVisible(find.text('Sonora（双参考）'));
+      expect(find.text('回声消除算法'), findsNothing);
+      await tester.tap(find.text('设置'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Sonora（双参考）'));
       await tester.pumpAndSettle();
       await tester.tap(
@@ -398,6 +400,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(desk.aecBackend, AecBackend.speex);
+      expect(find.text('停止接收后可更改。'), findsNothing);
+      await tester.tap(find.text('手机麦克风'));
+      await tester.pumpAndSettle();
+      expect(find.text('停止接收后可更改。'), findsNothing);
       await tester.ensureVisible(find.text('开始接收'));
       await tester.tap(find.text('开始接收'));
       await tester.pumpAndSettle();
@@ -414,12 +420,26 @@ void main() {
       expect(rt.launches.last.$4, DenoiseStrength.strong);
       expect(
         tester
+            .widget<PopupMenuButton<String>>(
+              find.byType(PopupMenuButton<String>),
+            )
+            .enabled,
+        isFalse,
+      );
+      expect(find.text('停止接收后可更改。'), findsOneWidget);
+      await tester.tap(find.text('设置'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
             .widget<PopupMenuButton<AecBackend>>(
               find.byType(PopupMenuButton<AecBackend>),
             )
             .enabled,
         isFalse,
       );
+      expect(find.text('停止接收后可更改。'), findsOneWidget);
+      await tester.tap(find.text('手机麦克风'));
+      await tester.pumpAndSettle();
       expect(rt.backends.last, AecBackend.speex);
       expect(find.text('正在消除回声'), findsNothing);
       final proc = rt.processes[RouteKind.microphone]!;
@@ -433,8 +453,8 @@ void main() {
       final level = find.text('-24.0 dBFS');
       expect(find.text('已连接'), findsOneWidget);
       expect(level, findsOneWidget);
-      expect(find.text('回声消除已旁路'), findsOneWidget);
-      expect(find.text('未能打开参考设备'), findsOneWidget);
+      expect(find.text('手机 192.168.1.20'), findsOneWidget);
+      expect(find.text('回声消除已旁路 · 未能打开参考设备'), findsOneWidget);
 
       tester.view.physicalSize = const Size(480, 640);
       await tester.pumpAndSettle();
@@ -768,7 +788,7 @@ void main() {
       expect(find.text('${FakeRuntime.addr}:65230'), findsOneWidget);
       expect(
         tester.getCenter(find.text('电脑播放设备')).dx,
-        lessThan(tester.getCenter(find.text('手机扬声器')).dx),
+        lessThan(tester.getCenter(find.text('手机（未连接）')).dx),
       );
       expect(find.text('输入电平'), findsNothing);
       await tester.tap(find.text('跟随系统默认设备'));
@@ -785,8 +805,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('等待连接'), findsOneWidget);
       sender.event({'event': 'connected', 'peer': '192.168.1.20:11000'});
+      sender.event({'event': 'connected', 'peer': '192.168.1.20:11001'});
+      sender.event({'event': 'connected', 'peer': '192.168.1.21:11000'});
       await tester.pumpAndSettle();
       expect(find.text('已连接'), findsOneWidget);
+      expect(find.text('手机 192.168.1.20、192.168.1.21'), findsOneWidget);
       final picker = find.byType(PopupMenuButton<String>);
       expect(tester.widget<PopupMenuButton<String>>(picker).enabled, isFalse);
       for (final width in [760.0, 480.0]) {
