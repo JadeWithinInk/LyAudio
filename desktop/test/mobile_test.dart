@@ -397,4 +397,87 @@ void main() {
       await h.emitter.close();
     },
   );
+
+  testWidgets('failures show the explanation and keep raw errors in details', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 800);
+    addTearDown(tester.view.reset);
+    final h = TestMobileHost()
+      ..preferences.addAll({'host': '192.168.1.9', 'port': 65530});
+    final d = PhoneDesk(h);
+    await tester.pumpWidget(PhoneApp(desk: d));
+    await tester.pumpAndSettle();
+    h.state = {
+      ...h.state,
+      'message': '电脑没有开启麦克风接收。',
+      'detail': '连接电脑（192.168.1.9:65529）：ECONNREFUSED',
+    };
+    h.update('error');
+    await tester.pumpAndSettle();
+    expect(find.text('电脑没有开启麦克风接收。'), findsOneWidget);
+    expect(find.text('确认电脑已开启麦克风接收。'), findsNothing);
+    expect(find.textContaining('ECONNREFUSED'), findsNothing);
+    await tester.tap(find.text('技术详情'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('ECONNREFUSED'), findsOneWidget);
+
+    h.state = {...h.state, 'message': '手机音频输出初始化失败', 'detail': ''};
+    h.update('error');
+    await tester.pumpAndSettle();
+    expect(find.text('技术详情'), findsNothing);
+    expect(find.text('确认电脑已开启麦克风接收。'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await h.emitter.close();
+  });
+
+  testWidgets('the PC picker is its own button for screen readers', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 800);
+    addTearDown(tester.view.reset);
+    final h = TestMobileHost();
+    final d = PhoneDesk(h);
+    await tester.pumpWidget(PhoneApp(desk: d));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.text('选择电脑')),
+      isSemantics(
+        label: '选择电脑\n未连接',
+        isButton: true,
+        isEnabled: true,
+        hasTapAction: true,
+      ),
+    );
+    await d.target('192.168.1.9', 65530);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.text('192.168.1.9')),
+      isSemantics(label: '电脑\n192.168.1.9\n未连接', isButton: true),
+    );
+    await d.start(PhoneRoute.microphone);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.text('192.168.1.9')),
+      isSemantics(isEnabled: false, hasTapAction: false),
+    );
+    await d.stop();
+    await tester.tap(find.byType(NavigationDestination).at(2));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.text('电脑地址')),
+      isSemantics(
+        label: '电脑地址\n192.168.1.9',
+        isButton: true,
+        hasTapAction: true,
+      ),
+    );
+    await tester.pumpWidget(const SizedBox());
+    await h.emitter.close();
+    semantics.dispose();
+  });
 }
