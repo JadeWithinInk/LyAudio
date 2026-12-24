@@ -81,6 +81,11 @@ class _DeskHomeState extends State<DeskHome> {
   Widget build(BuildContext context) {
     final s = Steel.of(context);
     final desk = widget.controller;
+    final statuses = [
+      routeStatus(desk, RouteKind.microphone, s),
+      routeStatus(desk, RouteKind.computer, s),
+      null,
+    ];
     return Scaffold(
       body: SafeArea(
         child: LayoutBuilder(
@@ -149,8 +154,9 @@ class _DeskHomeState extends State<DeskHome> {
                             destinations: [
                               for (int i = 0; i < labels.length; i++)
                                 NavigationDestination(
-                                  icon: Icon(icons[i]),
+                                  icon: _StatusIcon(icons[i], statuses[i]),
                                   label: labels[i],
+                                  tooltip: _statusLabel(labels[i], statuses[i]),
                                 ),
                             ],
                           ),
@@ -181,6 +187,7 @@ class _DeskHomeState extends State<DeskHome> {
                       host: desk.host,
                       labels: labels,
                       icons: icons,
+                      statuses: statuses,
                       refreshButton: refreshButton,
                     ),
                   ),
@@ -196,6 +203,24 @@ class _DeskHomeState extends State<DeskHome> {
   }
 }
 
+String _statusLabel(String label, RouteStatus? status) =>
+    status == null || status.quiet ? label : '$label · ${status.text}';
+
+class _StatusIcon extends StatelessWidget {
+  const _StatusIcon(this.icon, this.status, {this.color});
+  final IconData icon;
+  final RouteStatus? status;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext c) => Badge(
+    isLabelVisible: status != null && !status!.quiet,
+    backgroundColor: status?.color,
+    smallSize: 8,
+    child: Icon(icon, size: 20, color: color),
+  );
+}
+
 class NavigationPane extends StatelessWidget {
   const NavigationPane({
     super.key,
@@ -205,6 +230,7 @@ class NavigationPane extends StatelessWidget {
     required this.host,
     required this.labels,
     required this.icons,
+    required this.statuses,
     required this.refreshButton,
   });
   final bool rail;
@@ -213,6 +239,7 @@ class NavigationPane extends StatelessWidget {
   final HostInfo? host;
   final List<String> labels;
   final List<IconData> icons;
+  final List<RouteStatus?> statuses;
   final Widget refreshButton;
 
   @override
@@ -271,11 +298,11 @@ class NavigationPane extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Tooltip(
-                  message: rail ? labels[i] : '',
+                  message: rail ? _statusLabel(labels[i], statuses[i]) : '',
                   child: Semantics(
                     selected: selected == i,
                     button: true,
-                    label: rail ? labels[i] : null,
+                    label: rail ? _statusLabel(labels[i], statuses[i]) : null,
                     child: Material(
                       color: selected == i ? s.selected : Colors.transparent,
                       borderRadius: BorderRadius.circular(QingSteel.radiusFull),
@@ -292,9 +319,9 @@ class NavigationPane extends StatelessWidget {
                                 : MainAxisAlignment.start,
                             children: [
                               if (!rail) const SizedBox(width: 16),
-                              Icon(
+                              _StatusIcon(
                                 icons[i],
-                                size: 20,
+                                rail ? statuses[i] : null,
                                 color: selected == i ? s.onSelected : s.muted,
                               ),
                               if (!rail) ...[
@@ -311,6 +338,18 @@ class NavigationPane extends StatelessWidget {
                                         : s.muted,
                                   ),
                                 ),
+                                if (statuses[i] case final RouteStatus status
+                                    when !status.quiet) ...[
+                                  const Spacer(),
+                                  Tooltip(
+                                    message: status.text,
+                                    child: StatusDot(
+                                      status.color,
+                                      live: status.live,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                ],
                               ],
                             ],
                           ),

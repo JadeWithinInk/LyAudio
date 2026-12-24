@@ -5,12 +5,42 @@ import 'controller.dart';
 import 'runtime.dart';
 import 'steel.dart';
 
-String _sessionStatus(Session state, bool unavailable) => switch (state.phase) {
-  Phase.starting => '正在启动',
-  Phase.stopping => '正在停止',
-  Phase.listening => state.peers.isEmpty ? '等待连接' : '已连接',
-  Phase.idle => unavailable ? '不可用' : '已停止',
-};
+typedef RouteStatus = ({String text, Color color, bool live, bool quiet});
+
+String? _routeWarning(DeskController desk, RouteKind route) {
+  if (route == RouteKind.microphone && desk.externalMic) {
+    return '先停止原接收器，再刷新设备。';
+  }
+  return desk.session(route).busy || desk.host == null
+      ? null
+      : desk.unavailable(route);
+}
+
+RouteStatus routeStatus(DeskController desk, RouteKind route, Steel s) {
+  RouteStatus status(
+    String text,
+    Color color, {
+    bool live = false,
+    bool quiet = false,
+  }) => (text: text, color: color, live: live, quiet: quiet);
+  if (route == RouteKind.microphone && desk.externalMic) {
+    return status('外部接收器', s.warn);
+  }
+  if (_routeWarning(desk, route) != null) return status('不可用', s.warn);
+  final state = desk.session(route);
+  return switch (state.phase) {
+    Phase.starting => status('正在启动', s.cyan),
+    Phase.stopping => status('正在停止', s.cyan),
+    Phase.listening when state.peers.isNotEmpty => status(
+      '已连接',
+      s.ok,
+      live: true,
+    ),
+    Phase.listening => status('等待连接', s.cyan),
+    Phase.idle when state.error.isNotEmpty => status('出错', s.fault),
+    Phase.idle => status('已停止', s.outline, quiet: true),
+  };
+}
 
 String _sessionHint(DeskController desk, RouteKind route) {
   final mic = route == RouteKind.microphone;
@@ -72,33 +102,18 @@ class AudioPage extends StatelessWidget {
     final connected = state.peers.isNotEmpty;
     final waiting = state.phase == Phase.listening && !connected;
     final port = mic ? 65529 : desk.port;
-    final warning = external
-        ? '先停止原接收器，再刷新设备。'
-        : !state.busy && desk.host != null
-        ? unavailable
-        : null;
-    final status = Tooltip(
-      message: state.peers.join('\n'),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          StatusDot(
-            external || warning != null
-                ? s.warn
-                : connected
-                ? s.ok
-                : state.busy
-                ? s.cyan
-                : s.outline,
-            live: connected && !external && warning == null,
-          ),
-          const SizedBox(width: 6),
-          Text(
-            external ? '外部接收器' : _sessionStatus(state, warning != null),
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-          ),
-        ],
-      ),
+    final warning = _routeWarning(desk, route);
+    final current = routeStatus(desk, route, s);
+    final status = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        StatusDot(current.color, live: current.live),
+        const SizedBox(width: 6),
+        Text(
+          current.text,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+      ],
     );
     final hint = Text(
       warning ?? (desk.host == null ? '正在检测本机环境' : _sessionHint(desk, route)),
@@ -220,7 +235,7 @@ class AudioPage extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _EndpointPicker(desk: desk, label: '播放设备'),
+                  _EndpointPicker(desk: desk),
                   if (desk.host?.endpointError case final String error
                       when error.isNotEmpty)
                     Padding(
@@ -594,9 +609,8 @@ class _LockNote extends StatelessWidget {
 }
 
 class _EndpointPicker extends StatelessWidget {
-  const _EndpointPicker({required this.desk, this.label = '串流音频设备'});
+  const _EndpointPicker({required this.desk});
   final DeskController desk;
-  final String label;
   @override
   Widget build(BuildContext c) {
     final options = {
@@ -604,7 +618,7 @@ class _EndpointPicker extends StatelessWidget {
       for (final e in desk.host?.endpoints ?? <Endpoint>[]) e.id: e.name,
     };
     return ChoiceField<String>(
-      label: label,
+      label: '播放设备',
       current: options[desk.endpoint] ?? '原设备不可用',
       selected: desk.endpoint,
       options: options,
@@ -654,7 +668,7 @@ class SettingsPage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Heading('网络与设备', icon: Icons.lan_outlined),
+                const Heading('网络', icon: Icons.lan_outlined),
                 const SizedBox(height: 10),
                 ChoiceField<String>(
                   label: '局域网网卡',
@@ -676,7 +690,6 @@ class SettingsPage extends StatelessWidget {
                     enabled: !desk.computer.busy,
                   ),
                 ),
-                _EndpointPicker(desk: desk),
               ],
             ),
           ),

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lyaudio/controller.dart';
 import 'package:lyaudio/main.dart';
 import 'package:lyaudio/runtime.dart';
+import 'package:lyaudio/steel.dart';
 
 class FakeChild implements AudioProcess {
   final stdout = StreamController<String>(),
@@ -681,6 +682,60 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+  testWidgets('navigation shows the state of every route from any page', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1100, 720);
+    addTearDown(tester.view.reset);
+    final rt = FakeRuntime();
+    final desk = DeskController(rt);
+    await tester.pumpWidget(LyAudioApp(controller: desk));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    final pane = find.byType(NavigationPane);
+    Finder dot(String status) =>
+        find.descendant(of: pane, matching: find.byTooltip(status));
+    expect(
+      find.descendant(of: pane, matching: find.byType(StatusDot)),
+      findsNothing,
+    );
+    await desk.start(RouteKind.microphone);
+    await desk.start(RouteKind.computer);
+    final mic = rt.processes[RouteKind.microphone]!,
+        pc = rt.processes[RouteKind.computer]!;
+    mic.event({'event': 'ready'});
+    pc.event({'event': 'ready'});
+    pc.event({'event': 'connected', 'peer': '192.168.1.20:3000'});
+    await tester.pumpAndSettle();
+    expect(
+      tester.getCenter(dot('等待连接')).dy,
+      closeTo(tester.getCenter(find.text('手机麦克风')).dy, 0.1),
+    );
+    expect(
+      tester.getCenter(dot('已连接')).dy,
+      closeTo(tester.getCenter(find.text('电脑声音')).dy, 0.1),
+    );
+    pc.stderr.add('audio device unavailable');
+    pc.finish(1);
+    await tester.pumpAndSettle();
+    expect(dot('出错'), findsOneWidget);
+
+    for (final width in [760.0, 480.0]) {
+      tester.view.physicalSize = Size(width, 640);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('手机麦克风 · 等待连接'), findsOneWidget);
+      expect(find.byTooltip('电脑声音 · 出错'), findsOneWidget);
+      expect(find.byTooltip('设置'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+    await desk.stop(RouteKind.microphone);
+    rt.driver = false;
+    await desk.refresh();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('手机麦克风 · 不可用'), findsOneWidget);
+  });
   testWidgets(
     'LAN picker aligns to its field and distinguishes automatic and manual',
     (tester) async {
@@ -832,11 +887,9 @@ void main() {
         tester.getTopLeft(find.byKey(const PageStorageKey('view-2'))).dy,
         12,
       );
-      expect(find.text('网络与设备'), findsOneWidget);
-      expect(
-        tester.getCenter(find.text('Local playback')).dy,
-        closeTo(tester.getCenter(find.text('串流音频设备')).dy, 0.1),
-      );
+      expect(find.text('网络'), findsOneWidget);
+      expect(find.byType(PopupMenuButton<String>), findsOneWidget);
+      expect(find.text('Local playback'), findsNothing);
       await tester.tap(find.text('电脑声音端口'));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
