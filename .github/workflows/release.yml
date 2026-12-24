@@ -75,6 +75,9 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # Flutter's default ndkVersion, which the runner image lacks; Gradle installs the right one if this drifts.
+      NDK_VERSION: 28.2.13676358
     defaults:
       run:
         working-directory: desktop
@@ -88,6 +91,15 @@ jobs:
         run: |
           version=$(bash scripts/release-version.sh)
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Start installing the NDK
+        run: |
+          (
+            if yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"; then
+              echo ok > "$RUNNER_TEMP/ndk.done"
+            else
+              echo failed > "$RUNNER_TEMP/ndk.done"
+            fi
+          ) > "$RUNNER_TEMP/ndk.log" 2>&1 < /dev/null &
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -102,10 +114,18 @@ jobs:
           problem-matcher: true
       - uses: ./.github/actions/setup-flutter
       - run: flutter pub get --enforce-lockfile
+      - name: Wait for the NDK
+        run: |
+          timeout 300 bash -c 'until [[ -f "$RUNNER_TEMP/ndk.done" ]]; do sleep 1; done'
+          [[ "$(cat "$RUNNER_TEMP/ndk.done")" == ok ]] || {
+            tail -c 2000 "$RUNNER_TEMP/ndk.log"
+            echo "::warning::Early NDK install failed; Gradle will retry it"
+          }
       - run: flutter build apk --release --no-pub
       - name: Test Android audio protocol and discovery
         working-directory: desktop/android
-        run: ./gradlew :app:testReleaseUnitTest
+        # The APK step already compiled the Dart code, and these JVM tests do not use it.
+        run: ./gradlew :app:testReleaseUnitTest -x :app:compileFlutterBuildRelease
       - name: Self-test release signing with a throwaway key
         env:
           ANDROID_KEYSTORE_PASSWORD: throwaway
