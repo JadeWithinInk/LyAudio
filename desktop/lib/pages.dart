@@ -12,6 +12,23 @@ String _sessionStatus(Session state, bool unavailable) => switch (state.phase) {
   Phase.idle => unavailable ? '不可用' : '已停止',
 };
 
+String _sessionHint(DeskController desk, RouteKind route) {
+  final mic = route == RouteKind.microphone;
+  final state = desk.session(route);
+  final page = mic ? '手机麦克风' : '电脑声音';
+  final button = mic ? '开始发送' : '开始收听';
+  final name = desk.host?.name ?? '这台电脑';
+  return switch (state.phase) {
+    Phase.starting || Phase.stopping => '请稍候',
+    Phase.idle => '点「${mic ? '开始接收' : '开始发送'}」后，用手机连接这台电脑',
+    Phase.listening when state.peers.isNotEmpty =>
+      mic ? '在录音或通话软件中选择 LyAudio Microphone' : '手机已连接到这台电脑',
+    Phase.listening when desk.discoveryError.isNotEmpty =>
+      '在手机上打开 LyAudio 的「$page」，填写下方地址，再点「$button」',
+    Phase.listening => '在手机上打开 LyAudio 的「$page」，选择「$name」，再点「$button」',
+  };
+}
+
 Future<void> _copyHostAddress(BuildContext c, String address) async {
   await Clipboard.setData(ClipboardData(text: address));
   if (c.mounted) {
@@ -33,11 +50,13 @@ class AudioPage extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     final mic = route == RouteKind.microphone;
+    if (mic && desk.needsUsbip) return _DriverSetup(desk: desk);
     final state = desk.session(route);
     final s = Steel.of(c);
     final unavailable = desk.unavailable(route);
     final external = mic && desk.externalMic;
     final connected = state.peers.isNotEmpty;
+    final waiting = state.phase == Phase.listening && !connected;
     final port = mic ? 65529 : desk.port;
     final warning = external
         ? '先停止原接收器，再刷新设备。'
@@ -67,27 +86,51 @@ class AudioPage extends StatelessWidget {
         ],
       ),
     );
-    final address = Row(
-      mainAxisSize: MainAxisSize.min,
+    final hint = Text(
+      warning ?? (desk.host == null ? '正在检测本机环境' : _sessionHint(desk, route)),
+      style: TextStyle(
+        color: warning != null
+            ? s.warn
+            : waiting
+            ? s.ink
+            : s.muted,
+        fontSize: 13,
+      ),
+    );
+    final address = Wrap(
+      spacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        if (desk.address.isEmpty)
-          Text('暂无连接地址', style: TextStyle(color: s.muted))
-        else ...[
-          Flexible(
-            child: SelectableText(
-              '${desk.address}:$port',
-              maxLines: 1,
-              style: mono(c, size: 15),
+        Text(
+          waiting ? '手机找不到这台电脑？手动填写' : '手动连接地址',
+          style: TextStyle(color: s.muted, fontSize: 12),
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: SelectableText(
+                '${desk.address}:$port',
+                maxLines: 1,
+                style: mono(c, size: 12, color: s.muted),
+              ),
             ),
-          ),
-          IconButton(
-            tooltip: '复制主机地址',
-            icon: const Icon(Icons.copy_outlined, size: 17),
-            onPressed: () => _copyHostAddress(c, desk.address),
-          ),
-        ],
+            IconButton(
+              tooltip: '复制主机地址',
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+              padding: EdgeInsets.zero,
+              icon: const Icon(Icons.copy_outlined, size: 15),
+              onPressed: () => _copyHostAddress(c, desk.address),
+            ),
+          ],
+        ),
       ],
     );
+    final details = [
+      const SizedBox(height: 6),
+      hint,
+      if (desk.address.isNotEmpty) ...[const SizedBox(height: 2), address],
+    ];
     final action = external
         ? OutlinedButton.icon(
             onPressed: desk.refreshing ? null : desk.refresh,
@@ -125,14 +168,13 @@ class AudioPage extends StatelessWidget {
             builder: (context, bounds) => bounds.maxWidth >= 480
                 ? Row(
                     children: [
-                      status,
-                      Container(
-                        width: 1,
-                        height: 22,
-                        color: s.line,
-                        margin: const EdgeInsets.symmetric(horizontal: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [status, ...details],
+                        ),
                       ),
-                      Expanded(child: address),
+                      const SizedBox(width: 16),
                       action,
                     ],
                   )
@@ -140,26 +182,17 @@ class AudioPage extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(children: [status, const Spacer(), action]),
-                      const SizedBox(height: 4),
-                      address,
+                      ...details,
                     ],
                   ),
           ),
         ),
-        if (warning != null || state.error.isNotEmpty)
+        if (state.error.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (warning != null)
-                  Text(warning, style: TextStyle(color: s.warn, fontSize: 13)),
-                if (state.error.isNotEmpty)
-                  SelectableText(
-                    state.error,
-                    style: TextStyle(color: s.fault, fontSize: 13),
-                  ),
-              ],
+            child: SelectableText(
+              state.error,
+              style: TextStyle(color: s.fault, fontSize: 13),
             ),
           ),
         _AudioRoute(route: route, state: state),
@@ -184,6 +217,125 @@ class AudioPage extends StatelessWidget {
                     ),
                   ),
               ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _DriverSetup extends StatelessWidget {
+  const _DriverSetup({required this.desk});
+  final DeskController desk;
+
+  @override
+  Widget build(BuildContext c) {
+    final s = Steel.of(c), host = desk.host!;
+    Widget row(String name, bool ready, String help) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 11),
+      child: Row(
+        children: [
+          Icon(
+            ready ? Icons.check_circle_rounded : Icons.error_rounded,
+            size: 20,
+            color: ready ? s.ok : s.warn,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (!ready)
+                  Text(help, style: TextStyle(color: s.muted, fontSize: 12)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            ready ? '已就绪' : '未找到',
+            style: TextStyle(color: ready ? s.ok : s.warn, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '先安装虚拟麦克风驱动',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '安装后，Windows 才能把手机识别为麦克风',
+                style: TextStyle(color: s.muted, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+        SteelCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              row('麦克风接收引擎', host.mic, '程序文件不完整，请重新解压整个 LyAudio 目录'),
+              const Divider(height: 1),
+              row('USB/IP 客户端', host.usbClient, '包含在 usbip-win2 安装包中'),
+              const Divider(height: 1),
+              row('虚拟总线驱动', host.driver, '包含在 usbip-win2 安装包中'),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  FilledButton.icon(
+                    onPressed: desk.openDriverPage,
+                    icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                    label: const Text('打开下载页'),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(52, QingSteel.sizeCtlH),
+                    ),
+                    onPressed: desk.refreshing ? null : desk.refresh,
+                    icon: const Icon(Icons.refresh_rounded, size: 17),
+                    label: Text(desk.refreshing ? '正在检测' : '重新检测'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '下载并运行 $usbipInstaller，装好后点「重新检测」。',
+                style: TextStyle(color: s.muted, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+        if (desk.mic.error.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: SelectableText(
+              desk.mic.error,
+              style: TextStyle(color: s.fault, fontSize: 13),
+            ),
+          ),
+        if (desk.unavailable(RouteKind.computer) == null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Text(
+              '「电脑声音」不需要这个驱动，现在就能使用。',
+              style: TextStyle(color: s.muted, fontSize: 13),
             ),
           ),
       ],
