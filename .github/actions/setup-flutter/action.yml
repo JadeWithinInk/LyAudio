@@ -1,0 +1,29 @@
+name: Set up Flutter
+description: Install the pinned Flutter SDK, reusing the SDK cache written by main where it pays off
+runs:
+  using: composite
+  steps:
+    - id: sdk
+      shell: bash
+      run: |
+        echo "version=3.47.8" >> "$GITHUB_OUTPUT"
+        echo "path=$RUNNER_TOOL_CACHE/flutter/3.47.8" >> "$GITHUB_OUTPUT"
+    # Windows unpacks the 1.8 GB cache slower than it downloads the SDK, so only Linux caches it.
+    - name: Restore and save the SDK on main
+      if: runner.os == 'Linux' && github.ref == 'refs/heads/main'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.sdk.outputs.path }}
+        key: flutter-sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.version }}
+    - name: Restore the SDK
+      if: runner.os == 'Linux' && github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.sdk.outputs.path }}
+        key: flutter-sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.version }}
+    - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+      with:
+        flutter-version: ${{ steps.sdk.outputs.version }}
+        cache: false
+        cache-path: ${{ steps.sdk.outputs.path }}
+        pub-cache: ${{ runner.os == 'Linux' }}

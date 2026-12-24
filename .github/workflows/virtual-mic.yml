@@ -26,17 +26,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: rust
-        run: '"version=$((rustc -V) -replace ''[^\w.]+'', ''-'')" >> $env:GITHUB_OUTPUT'
-      - name: Cache Cargo downloads and build output
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            windows-virtual-mic/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('windows-virtual-mic/Cargo.lock') }}
+          scope: virtual-mic
       - name: Build and test the microphone bridge
         working-directory: windows-virtual-mic
         run: |

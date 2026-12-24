@@ -8,6 +8,7 @@ on:
       - protos/**
       - LICENSE
       - scripts/build-windows-*.ps1
+      - .github/actions/**
       - .github/workflows/pr.yml
       - .github/workflows/release.yml
       - scripts/sign-android-apk.sh
@@ -34,17 +35,9 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo fmt --all --check
-      - id: rust
-        run: '"version=$((rustc -V) -replace ''[^\w.]+'', ''-'')" >> $env:GITHUB_OUTPUT'
-      - name: Cache Cargo downloads and build output
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            windows-virtual-mic/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('windows-virtual-mic/Cargo.lock') }}
+          scope: desktop
       - run: cargo test --locked
 
   android:
@@ -57,10 +50,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
-        with:
-          flutter-version: '3.47.8'
-          cache: true
+      - uses: ./.github/actions/setup-flutter
       - run: flutter pub get --enforce-lockfile
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze --no-pub
@@ -72,7 +62,10 @@ jobs:
           cache: gradle
           cache-dependency-path: |
             desktop/android/**/*.gradle*
+            desktop/android/gradle.properties
+            desktop/android/gradle/libs.versions.toml
             desktop/android/gradle/wrapper/gradle-wrapper.properties
+          cache-read-only: true
           problem-matcher: true
       - name: Test Android audio protocol and discovery
         working-directory: desktop/android
