@@ -4,10 +4,14 @@ import 'package:flutter/services.dart';
 import '../steel.dart';
 import 'controller.dart';
 
-Future<bool> chooseComputer(BuildContext context, PhoneDesk desk) async {
+Future<bool> chooseComputer(
+  BuildContext context,
+  PhoneDesk desk, {
+  bool manual = false,
+}) async {
   final target = await showDialog<TargetPc>(
     context: context,
-    builder: (_) => _TargetDialog(desk: desk),
+    builder: (_) => _TargetDialog(desk: desk, manual: manual),
   );
   if (target == null || desk.streaming || desk.pending) return false;
   await desk.target(target.host, target.port);
@@ -15,8 +19,9 @@ Future<bool> chooseComputer(BuildContext context, PhoneDesk desk) async {
 }
 
 class _TargetDialog extends StatefulWidget {
-  const _TargetDialog({required this.desk});
+  const _TargetDialog({required this.desk, required this.manual});
   final PhoneDesk desk;
+  final bool manual;
   @override
   State<_TargetDialog> createState() => _TargetDialogState();
 }
@@ -25,7 +30,7 @@ class _TargetDialogState extends State<_TargetDialog> {
   late final address = TextEditingController(text: widget.desk.address);
   late final port = TextEditingController(text: widget.desk.port.toString());
   final form = GlobalKey<FormState>();
-  bool manual = false;
+  late bool manual = widget.manual;
 
   @override
   void dispose() {
@@ -67,22 +72,7 @@ class _TargetDialogState extends State<_TargetDialog> {
                             : '请输入有效的 IPv4 地址或主机名。',
                       ),
                       const SizedBox(height: 14),
-                      TextFormField(
-                        controller: port,
-                        decoration: const InputDecoration(
-                          labelText: '电脑声音端口',
-                          helperText: '手机麦克风固定使用 65529。',
-                        ),
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                          LengthLimitingTextInputFormatter(5),
-                        ],
-                        validator: (v) =>
-                            PhoneDesk.validPort(int.tryParse(v ?? '') ?? 0)
-                            ? null
-                            : '请输入有效播放端口（65527、65529 已保留）。',
-                      ),
+                      PortField(controller: port),
                     ],
                   ),
                 )
@@ -161,4 +151,34 @@ class _TargetDialogState extends State<_TargetDialog> {
       ),
     );
   }
+}
+
+class PortField extends StatelessWidget {
+  const PortField({
+    super.key,
+    required this.controller,
+    this.onSubmitted,
+    this.autofocus = false,
+  });
+  final TextEditingController controller;
+  final VoidCallback? onSubmitted;
+  final bool autofocus;
+  @override
+  Widget build(BuildContext context) => TextFormField(
+    controller: controller,
+    autofocus: autofocus,
+    decoration: const InputDecoration(
+      labelText: '电脑声音端口',
+      helperText: '需要和电脑上的端口一致。手机麦克风固定使用 65529。',
+    ),
+    keyboardType: TextInputType.number,
+    inputFormatters: [
+      FilteringTextInputFormatter.digitsOnly,
+      LengthLimitingTextInputFormatter(5),
+    ],
+    onFieldSubmitted: (_) => onSubmitted?.call(),
+    validator: (v) => PhoneDesk.validPort(int.tryParse(v ?? '') ?? 0)
+        ? null
+        : '请输入有效播放端口（65527、65529 已保留）。',
+  );
 }

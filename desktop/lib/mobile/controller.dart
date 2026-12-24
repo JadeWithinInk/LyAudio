@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../lan_discovery.dart';
+import '../steel.dart' show LevelMeter;
 
 enum PhoneRoute {
   microphone('microphone', '手机麦克风'),
@@ -41,16 +43,21 @@ class PhoneDesk extends ChangeNotifier {
   PhoneDesk(this.host);
   final MobileHost host;
   final peak = ValueNotifier<double?>(null);
+  final silent = ValueNotifier<bool>(false);
+  Timer? _quiet;
+  static const quietAfter = Duration(seconds: 2);
   PhoneRoute route = PhoneRoute.microphone;
   PhonePhase phase = PhonePhase.idle;
   String peer = '',
       address = '',
       message = '',
       detail = '',
+      progress = '',
       commandError = '',
       preferencesError = '';
-  int peerPort = 65529, port = 65530;
-  bool light = false, permissionDenied = false, pending = false, ready = false;
+  int peerPort = 65529, port = 65530, retryDelay = 0;
+  ThemeMode themeMode = ThemeMode.system;
+  bool permissionDenied = false, pending = false, ready = false;
   List<TargetPc> candidates = const [];
   String discoveryError = '';
   bool scanned = false, resolvingStart = false;
@@ -94,7 +101,11 @@ class PhoneDesk extends ChangeNotifier {
             _remembered = TargetPc(address, port);
           }
         }
-        light = prefs['lightTheme'] == true;
+        themeMode =
+            ThemeMode.values
+                .where((m) => m.name == prefs['theme'])
+                .firstOrNull ??
+            ThemeMode.system;
       }
     } catch (e) {
       preferencesError = '偏好读取失败：${_describe(e)}';
@@ -165,7 +176,7 @@ class PhoneDesk extends ChangeNotifier {
           phase == PhonePhase.active &&
           level is num &&
           level.isFinite) {
-        peak.value = level.clamp(0, 1).toDouble();
+        _level(level.clamp(0, 1).toDouble());
       }
       return;
     }
@@ -174,6 +185,30 @@ class PhoneDesk extends ChangeNotifier {
       ready = true;
       _changed();
     }
+  }
+
+  void _level(double value) {
+    final first = peak.value == null;
+    peak.value = value;
+    if (LevelMeter.decibels(value) > LevelMeter.floor) {
+      _quiet?.cancel();
+      _quiet = null;
+      silent.value = false;
+    } else if (first) {
+      silent.value = true;
+    } else if (!silent.value) {
+      _quiet ??= Timer(quietAfter, () {
+        _quiet = null;
+        silent.value = true;
+      });
+    }
+  }
+
+  void _clearLevel() {
+    _quiet?.cancel();
+    _quiet = null;
+    peak.value = null;
+    silent.value = false;
   }
 
   bool _state(Map data) {
@@ -187,7 +222,7 @@ class PhoneDesk extends ChangeNotifier {
     if (nextPhase == PhonePhase.connecting || nextPhase == PhonePhase.active) {
       _selectionEpoch++;
     }
-    if (nextRoute != route || nextPhase != PhonePhase.active) peak.value = null;
+    if (nextRoute != route || nextPhase != PhonePhase.active) _clearLevel();
     route = nextRoute;
     phase = nextPhase;
     peer = data['host'] is String ? data['host'] : '';
@@ -198,6 +233,8 @@ class PhoneDesk extends ChangeNotifier {
         : port;
     message = data['message'] is String ? data['message'] : '';
     detail = data['detail'] is String ? data['detail'] : '';
+    progress = data['progress'] is String ? data['progress'] : '';
+    retryDelay = data['delay'] is int ? data['delay'] : 0;
     if (phase == PhonePhase.active) permissionDenied = false;
     return true;
   }
@@ -234,10 +271,24 @@ class PhoneDesk extends ChangeNotifier {
     if (changed) await _preferences({'host': address, 'port': port});
   }
 
-  Future<void> theme(bool value) {
-    light = value;
+  Future<void> setPort(int value) async {
+    if (!validPort(value)) {
+      throw const FormatException('请输入有效的播放端口。');
+    }
+    if (_disposed || streaming || pending) return;
+    _selectionEpoch++;
+    port = value;
+    if (_remembered case final target?) {
+      _remembered = TargetPc(target.host, value);
+    }
     _changed();
-    return _preferences({'lightTheme': value});
+    await _preferences({'port': value});
+  }
+
+  Future<void> theme(ThemeMode value) {
+    themeMode = value;
+    _changed();
+    return _preferences({'theme': value.name});
   }
 
   Future<List<TargetPc>> discover() {
@@ -371,7 +422,9 @@ class PhoneDesk extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _subscription?.cancel();
+    _quiet?.cancel();
     peak.dispose();
+    silent.dispose();
     super.dispose();
   }
 }

@@ -102,13 +102,17 @@ class MainActivity : FlutterActivity() {
                 "loadPreferences" -> {
                     val p = getSharedPreferences("mobile", MODE_PRIVATE)
                     result.success(mapOf("host" to p.getString("host", ""), "port" to p.getInt("port", 65530),
-                        "lightTheme" to p.getBoolean("lightTheme", false)))
+                        "theme" to (p.getString("theme", null) ?: when {
+                            !p.contains("lightTheme") -> "system"
+                            p.getBoolean("lightTheme", false) -> "light"
+                            else -> "dark"
+                        })))
                 }
                 "savePreferences" -> {
                     val p = getSharedPreferences("mobile", MODE_PRIVATE).edit()
                     call.argument<String>("host")?.let { p.putString("host", it) }
                     call.argument<Int>("port")?.let { require(it in 1..65535); p.putInt("port", it) }
-                    call.argument<Boolean>("lightTheme")?.let { p.putBoolean("lightTheme", it) }
+                    call.argument<String>("theme")?.let { require(it in setOf("system", "light", "dark")); p.putString("theme", it) }
                     p.apply()
                     result.success(null)
                 }
