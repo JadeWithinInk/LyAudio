@@ -136,7 +136,15 @@ mod tests {
             channels: 2,
             sample_rate: 48_000,
         };
-        let server = Server::bind("127.0.0.1:0".parse().unwrap(), format).unwrap();
+        // Windows can reserve UDP ports that TCP still hands out, so start from a port UDP accepts.
+        let server = (0..20)
+            .find_map(|_| {
+                let probe = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+                let port = probe.local_addr().unwrap().port();
+                drop(probe);
+                Server::bind(format!("127.0.0.1:{port}").parse().unwrap(), format).ok()
+            })
+            .expect("no loopback port is free for both TCP and UDP");
         let address = server.local_addr();
         let error = serve(server, &Events::default(), &AtomicBool::new(false), |_| {
             Err("capture device invalidated".into())

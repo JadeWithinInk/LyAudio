@@ -3,7 +3,7 @@ name: Windows virtual microphone
 on:
   push:
     branches: [main]
-    paths: ['windows-virtual-mic/**', 'scripts/test-virtual-mic.ps1', 'scripts/capture-virtual-mic.py', '.github/workflows/virtual-mic.yml']
+    paths: ['windows-virtual-mic/**', 'scripts/test-virtual-mic.ps1', 'scripts/capture-virtual-mic.py', '.github/actions/cargo-cache/**', '.github/workflows/virtual-mic.yml']
   workflow_dispatch:
 
 concurrency:
@@ -26,17 +26,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: rust
-        run: '"version=$((rustc -V) -replace ''[^\w.]+'', ''-'')" >> $env:GITHUB_OUTPUT'
-      - name: Cache Cargo downloads and build output
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            windows-virtual-mic/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('windows-virtual-mic/Cargo.lock') }}
+          scope: virtual-mic
       - name: Build and test the microphone bridge
         working-directory: windows-virtual-mic
         run: |
@@ -54,7 +46,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $installer = "USBip-$env:USBIP_VERSION-x64.exe"
           $file = Join-Path $env:RUNNER_TEMP $installer
-          Invoke-WebRequest -Uri "https://github.com/vadimgrn/usbip-win2/releases/download/v.$env:USBIP_VERSION/$installer" -OutFile $file
+          Invoke-WebRequest -Uri "https://github.com/vadimgrn/usbip-win2/releases/download/v.$env:USBIP_VERSION/$installer" -OutFile $file -MaximumRetryCount 5 -RetryIntervalSec 5
           $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
           if ($digest -ne $env:USBIP_SHA256) { throw "Installer checksum mismatch: $digest" }
           $setup = Start-Process -FilePath $file -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/COMPONENTS=main,client' -Wait -PassThru -WindowStyle Hidden

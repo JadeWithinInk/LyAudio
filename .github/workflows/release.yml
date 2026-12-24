@@ -11,6 +11,9 @@ on:
       - LICENSE
       - scripts/build-windows-desktop.ps1
       - scripts/sign-android-apk.sh
+      - scripts/release-version.sh
+      - .github/actions/**
+      - .github/workflows/checks.yml
       - .github/workflows/release.yml
   workflow_dispatch:
 
@@ -22,34 +25,14 @@ permissions:
   contents: read
 
 env:
-  FLUTTER_VERSION: '3.47.8'
   ANDROID_CERT_SHA256: F833035966DD83024AA58DC7A09304EF4ABC35519152E9C82A8906B303ACBACF
   ARTIFACT_RETENTION_DAYS: ${{ github.ref_type == 'tag' && 30 || 7 }}
 
 jobs:
-  version:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: desktop/pubspec.yaml
-          sparse-checkout-cone-mode: false
-      - id: version
-        run: |
-          version=$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$/\1/p' desktop/pubspec.yaml)
-          test -n "$version"
-          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "lyaudio-v$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match desktop/pubspec.yaml version $version"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+  checks:
+    uses: ./.github/workflows/checks.yml
 
   windows:
-    needs: version
     runs-on: windows-2022
     timeout-minutes: 45
     env:
@@ -59,28 +42,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+      - id: version
+        shell: bash
+        run: |
+          version=$(bash scripts/release-version.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/cargo-cache
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
-      - id: rust
-        run: '"version=$((rustc -V) -replace ''[^\w.]+'', ''-'')" >> $env:GITHUB_OUTPUT'
-      - name: Cache Cargo downloads and build output
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            windows-virtual-mic/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('windows-virtual-mic/Cargo.lock') }}
-      - name: Test native audio engines
-        run: cargo test --locked --manifest-path windows-virtual-mic/Cargo.toml
+          scope: release
+      # The build script runs the same Cargo command, so it waits for this one and reports any failure.
+      - name: Start building native engines
+        run: Start-Process cargo -WindowStyle Hidden -ArgumentList 'build --release --locked --manifest-path windows-virtual-mic/Cargo.toml'
+      - uses: ./.github/actions/setup-flutter
       - name: Build desktop and native engines
         run: ./scripts/build-windows-desktop.ps1
       - name: Package complete Windows bundle
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           $bundle = 'desktop/build/windows/x64/runner/Release'
           $required = @('LyAudio.exe', 'LyAudioMic.exe', 'LyAudioSender.exe', 'flutter_windows.dll', 'data/app.so', 'data/icudtl.dat', 'data/flutter_assets', 'licenses/LyAudio.txt', 'licenses/SpeexDSP/COPYING', 'licenses/SpeexDSP/NOTICE')
@@ -98,9 +76,11 @@ jobs:
           if-no-files-found: error
 
   android:
-    needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # Flutter's default ndkVersion, which the runner image lacks; Gradle installs the right one if this drifts.
+      NDK_VERSION: 28.2.13676358
     defaults:
       run:
         working-directory: desktop
@@ -108,6 +88,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: version
+        shell: bash
+        working-directory: .
+        run: |
+          version=$(bash scripts/release-version.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Start installing the NDK
+        run: |
+          (
+            if yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"; then
+              echo ok > "$RUNNER_TEMP/ndk.done"
+            else
+              echo failed > "$RUNNER_TEMP/ndk.done"
+            fi
+          ) > "$RUNNER_TEMP/ndk.log" 2>&1 < /dev/null &
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -115,19 +110,26 @@ jobs:
           cache: gradle
           cache-dependency-path: |
             desktop/android/**/*.gradle*
+            desktop/android/gradle.properties
+            desktop/android/gradle/libs.versions.toml
             desktop/android/gradle/wrapper/gradle-wrapper.properties
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
           problem-matcher: true
-      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
+      - uses: ./.github/actions/setup-flutter
       - run: flutter pub get --enforce-lockfile
-      - run: flutter analyze --no-pub
-      - run: flutter test --no-pub
+      - name: Wait for the NDK
+        timeout-minutes: 5
+        run: |
+          until [[ -f "$RUNNER_TEMP/ndk.done" ]]; do sleep 1; done
+          [[ "$(cat "$RUNNER_TEMP/ndk.done")" == ok ]] || {
+            tail -c 2000 "$RUNNER_TEMP/ndk.log"
+            echo "::warning::Early NDK install failed; Gradle will retry it"
+          }
       - run: flutter build apk --release --no-pub
       - name: Test Android audio protocol and discovery
         working-directory: desktop/android
-        run: ./gradlew :app:testReleaseUnitTest
+        # The APK step already compiled the Dart code, and these JVM tests do not use it.
+        run: ./gradlew :app:testReleaseUnitTest -x :app:compileFlutterBuildRelease
       - name: Self-test release signing with a throwaway key
         env:
           ANDROID_KEYSTORE_PASSWORD: throwaway
@@ -136,8 +138,9 @@ jobs:
           ks="$RUNNER_TEMP/throwaway.jks"
           keytool -genkeypair -keystore "$ks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" \
             -keyalg RSA -keysize 2048 -validity 1 -dname CN=throwaway -noprompt
-          export ANDROID_KEYSTORE_BASE64=$(base64 -w0 "$ks")
-          export ANDROID_CERT_SHA256=$(keytool -exportcert -keystore "$ks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          ANDROID_KEYSTORE_BASE64=$(base64 -w0 "$ks")
+          ANDROID_CERT_SHA256=$(keytool -exportcert -keystore "$ks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          export ANDROID_KEYSTORE_BASE64 ANDROID_CERT_SHA256
           out="$RUNNER_TEMP/self-test.apk"
           bash ../scripts/sign-android-apk.sh build/app/outputs/flutter-apk/app-release.apk "$out"
           if ANDROID_CERT_SHA256=00 bash ../scripts/sign-android-apk.sh build/app/outputs/flutter-apk/app-release.apk "$out" >/dev/null 2>&1; then
@@ -147,7 +150,7 @@ jobs:
           rm -f "$ks" "$out"
       - name: Sign, verify and name APK
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -171,7 +174,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [version, windows, android]
+    needs: [checks, windows, android]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -186,11 +189,11 @@ jobs:
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          sha256sum *.zip *.apk > SHA256SUMS.txt
+          sha256sum -- *.zip *.apk > SHA256SUMS.txt
           tag="$GITHUB_REF_NAME"
-          apk=$(ls *.apk)
+          VERSION="${tag#lyaudio-v}"
+          apk=$(ls -- *.apk)
           if [[ "$apk" == *dev-signed* ]]; then
             apk_note="\`$apk\` 使用开发签名，仅供本地测试，不能覆盖安装正式版。"
           else
@@ -203,9 +206,9 @@ jobs:
           EOF
           if draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
             test "$draft" = true || { echo "::error::Release $tag is already published" >&2; exit 1; }
-            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber *.zip *.apk SHA256SUMS.txt
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber -- *.zip *.apk SHA256SUMS.txt
           else
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
               --title "LyAudio $VERSION" --notes-file notes.md --generate-notes \
-              *.zip *.apk SHA256SUMS.txt
+              -- *.zip *.apk SHA256SUMS.txt
           fi
