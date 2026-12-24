@@ -24,10 +24,6 @@ import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.max
 
-internal data class Route(val name: String, val host: String, val port: Int) {
-    val mic: Boolean get() = name == "microphone"
-}
-
 internal class AudioLink(private val context: Context, private val route: Route, private val onActive: () -> Unit, private val onPeak: (Double) -> Unit) {
     private val tcp = Socket()
     @Volatile private var udp: DatagramSocket? = null
@@ -47,7 +43,8 @@ internal class AudioLink(private val context: Context, private val route: Route,
     fun checkProgress() {
         val tick = lastMicData
         if (!closed && tick != 0L && SystemClock.elapsedRealtime() - tick > 10_000) {
-            failure.compareAndSet(null, IOException("超过 10 秒未能向电脑发送麦克风数据"))
+            failure.compareAndSet(null, LinkFailure("超过 10 秒未能向电脑发送麦克风数据。请检查网络后重试。",
+                "$stage（${route.host}:${route.port}）：10 秒内没有写出数据"))
             close()
         }
     }
@@ -66,7 +63,7 @@ internal class AudioLink(private val context: Context, private val route: Route,
             if (route.mic) mic(input, out) else play(input, out, lan)
             failure.get()?.let { throw it }
         } catch (e: IOException) {
-            throw failure.get() ?: IOException("$stage（${route.host}:${route.port}）：${e.localizedMessage ?: e.javaClass.simpleName}", e)
+            throw LinkFailure.of(failure.get() ?: e, route, stage, tcp.isConnected)
         } finally {
             close()
         }

@@ -217,7 +217,7 @@ class _PhoneAction extends StatelessWidget {
       if (desk.commandError.isNotEmpty && (!desk.permissionDenied || mic))
         desk.commandError,
       if (failed && desk.message.isNotEmpty) desk.message,
-      if (failed) (mic ? '确认电脑已开启麦克风接收。' : '确认电脑已开启声音发送。'),
+      if (failed && desk.detail.isEmpty) mic ? '确认电脑已开启麦克风接收。' : '确认电脑已开启声音发送。',
       if (switching) '切换后将停止当前的${desk.route.label}。',
     ];
     return Padding(
@@ -242,6 +242,8 @@ class _PhoneAction extends StatelessWidget {
                           style: TextStyle(color: s.warn, fontSize: 13),
                         ),
                       ),
+                    if (failed && desk.detail.isNotEmpty)
+                      _ErrorDetail(desk.detail, key: ValueKey(desk.detail)),
                     if (permissionDenied)
                       TextButton.icon(
                         onPressed: desk.openPermissions,
@@ -289,6 +291,46 @@ class _PhoneAction extends StatelessWidget {
   }
 }
 
+class _ErrorDetail extends StatefulWidget {
+  const _ErrorDetail(this.text, {super.key});
+  final String text;
+  @override
+  State<_ErrorDetail> createState() => _ErrorDetailState();
+}
+
+class _ErrorDetailState extends State<_ErrorDetail> {
+  bool open = false;
+  @override
+  Widget build(BuildContext c) {
+    final s = Steel.of(c);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          expanded: open,
+          child: TextButton.icon(
+            style: TextButton.styleFrom(
+              foregroundColor: s.muted,
+              padding: EdgeInsets.zero,
+            ),
+            onPressed: () => setState(() => open = !open),
+            icon: Icon(
+              open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+              size: 18,
+            ),
+            label: const Text('技术详情', style: TextStyle(fontSize: 13)),
+          ),
+        ),
+        if (open)
+          SelectableText(
+            widget.text,
+            style: TextStyle(color: s.muted, fontSize: 12),
+          ),
+      ],
+    );
+  }
+}
+
 class _PhoneRoutePanel extends StatelessWidget {
   const _PhoneRoutePanel({required this.desk, required this.route});
   final PhoneDesk desk;
@@ -326,83 +368,99 @@ class _PhoneRoutePanel extends StatelessWidget {
           color: s.low,
           borderRadius: BorderRadius.circular(QingSteel.radiusMd),
           clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: canChoose ? () => chooseComputer(c, desk) : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 24),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.desktop_windows_outlined,
-                      size: 20,
-                      color: s.cyan,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        address.isNotEmpty
-                            ? address
-                            : desk.scanning
-                            ? '正在搜索电脑…'
-                            : '选择电脑',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: address.isEmpty
-                            ? const TextStyle(fontSize: 14)
-                            : mono(c, size: 15, weight: FontWeight.w600),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    StatusDot(statusColor, size: 7, live: active),
-                    const SizedBox(width: 4),
-                    Text(
-                      status,
-                      style: TextStyle(color: s.muted, fontSize: 13),
-                    ),
-                    if (canChoose) ...[
-                      const SizedBox(width: 4),
+          child: Semantics(
+            container: true,
+            button: true,
+            enabled: canChoose,
+            label: address.isEmpty ? null : '电脑',
+            child: InkWell(
+              onTap: canChoose ? () => chooseComputer(c, desk) : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 24),
+                  child: Row(
+                    children: [
                       Icon(
-                        Icons.chevron_right_rounded,
-                        size: 18,
-                        color: s.muted,
+                        Icons.desktop_windows_outlined,
+                        size: 20,
+                        color: s.cyan,
                       ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          address.isNotEmpty
+                              ? address
+                              : desk.scanning
+                              ? '正在搜索电脑…'
+                              : '选择电脑',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: address.isEmpty
+                              ? const TextStyle(fontSize: 14)
+                              : mono(c, size: 15, weight: FontWeight.w600),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      StatusDot(statusColor, size: 7, live: active),
+                      const SizedBox(width: 4),
+                      Text(
+                        status,
+                        style: TextStyle(color: s.muted, fontSize: 13),
+                      ),
+                      if (canChoose) ...[
+                        const SizedBox(width: 4),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: s.muted,
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 34),
-          child: Row(
-            children: [
-              Expanded(
-                child: _Node(
-                  icon: mic
-                      ? Icons.mic_none_rounded
-                      : Icons.desktop_windows_outlined,
-                  label: mic ? '手机麦克风' : '电脑',
+        Semantics(
+          container: true,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 34),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _Node(
+                    icon: mic
+                        ? Icons.mic_none_rounded
+                        : Icons.desktop_windows_outlined,
+                    label: mic ? '手机麦克风' : '电脑',
+                  ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 24),
-                child: SizedBox(width: 54, child: FlowArrow(active: active)),
-              ),
-              Expanded(
-                child: _Node(
-                  icon: mic
-                      ? Icons.desktop_windows_outlined
-                      : Icons.volume_up_outlined,
-                  label: mic ? '电脑' : '手机扬声器',
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 24),
+                  child: SizedBox(width: 54, child: FlowArrow(active: active)),
                 ),
-              ),
-            ],
+                Expanded(
+                  child: _Node(
+                    icon: mic
+                        ? Icons.desktop_windows_outlined
+                        : Icons.volume_up_outlined,
+                    label: mic ? '电脑' : '手机扬声器',
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-        if (active) _Meter(desk: desk, route: route),
+        if (active)
+          Semantics(
+            container: true,
+            child: _Meter(desk: desk, route: route),
+          ),
       ],
     );
   }
@@ -490,14 +548,19 @@ class _PhoneSettings extends StatelessWidget {
               children: [
                 const Heading('局域网连接', icon: Icons.lan_outlined),
                 const SizedBox(height: 8),
-                InkWell(
-                  borderRadius: BorderRadius.circular(QingSteel.radiusSm),
-                  onTap: canChoose ? () => chooseComputer(c, desk) : null,
-                  child: SettingsRow(
-                    label: '电脑地址',
-                    value: desk.address.isEmpty ? '尚未选择' : desk.address,
-                    icon: Icons.chevron_right_rounded,
-                    enabled: canChoose,
+                Semantics(
+                  container: true,
+                  button: true,
+                  enabled: canChoose,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(QingSteel.radiusSm),
+                    onTap: canChoose ? () => chooseComputer(c, desk) : null,
+                    child: SettingsRow(
+                      label: '电脑地址',
+                      value: desk.address.isEmpty ? '尚未选择' : desk.address,
+                      icon: Icons.chevron_right_rounded,
+                      enabled: canChoose,
+                    ),
                   ),
                 ),
                 ListTile(

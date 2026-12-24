@@ -46,6 +46,7 @@ class PhoneDesk extends ChangeNotifier {
   String peer = '',
       address = '',
       message = '',
+      detail = '',
       commandError = '',
       preferencesError = '';
   int peerPort = 65529, port = 65530;
@@ -196,6 +197,7 @@ class PhoneDesk extends ChangeNotifier {
         ? 65529
         : port;
     message = data['message'] is String ? data['message'] : '';
+    detail = data['detail'] is String ? data['detail'] : '';
     if (phase == PhonePhase.active) permissionDenied = false;
     return true;
   }

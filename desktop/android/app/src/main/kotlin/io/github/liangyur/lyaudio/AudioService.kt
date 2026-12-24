@@ -20,12 +20,12 @@ internal object AudioState {
     var sink: EventChannel.EventSink? = null
     @Volatile var visible = false
     var snapshot: Map<String, Any> = mapOf("event" to "state", "route" to "microphone", "state" to "idle",
-        "host" to "", "port" to 65529, "message" to "")
+        "host" to "", "port" to 65529, "message" to "", "detail" to "")
         private set
 
-    fun set(route: Route, phase: String, detail: String = "") {
+    fun set(route: Route, phase: String, message: String = "", detail: String = "") {
         snapshot = mapOf("event" to "state", "route" to route.name, "state" to phase,
-            "host" to route.host, "port" to route.port, "message" to detail)
+            "host" to route.host, "port" to route.port, "message" to message, "detail" to detail)
         sink?.success(snapshot)
     }
 
@@ -110,14 +110,15 @@ class AudioService : Service() {
                 main.post {
                     if (current !== link) return@post
                     val message = e.localizedMessage ?: e.javaClass.simpleName
+                    val detail = (e as? LinkFailure)?.detail.orEmpty()
                     if ((connected || retry > 0) && retry < 3 && e is IOException) {
                         val delay = 1L shl retry
-                        AudioState.set(route, "connecting", "$message。将在 ${delay} 秒后重连")
+                        AudioState.set(route, "connecting", "${message.trimEnd('。')}。将在 ${delay} 秒后重连", detail)
                         getSystemService(NotificationManager::class.java).notify(654, notification(route, "等待重连"))
                         main.postDelayed({ if (current === link) attempt(route, retry + 1) }, delay * 1000)
                     } else {
                         current = null
-                        AudioState.set(route, "error", message)
+                        AudioState.set(route, "error", message, detail)
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     }
