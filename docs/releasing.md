@@ -7,7 +7,7 @@
 3. 在 GitHub Actions 查看 **LyAudio Windows and Android**。工作流测试并构建两端，校验 Windows 目录和 APK 签名后创建 GitHub Release 草稿，附上 `LyAudio-Windows-x64-<版本>.zip`、Android APK 和 `SHA256SUMS.txt`。草稿说明包含下载指引和自上个版本以来自动生成的 PR 列表。
 4. 检查草稿资产，补充面向用户的更新说明后发布。
 
-**LyAudio Windows and Android** 也会在产品代码合入 `main` 后运行，提前发现发布构建问题，并预热 PR 和标签构建使用的 Flutter、Gradle 和 Cargo 缓存。Flutter SDK 和 Gradle 缓存只由 `main` 写入，其他分支只读；Windows 直接下载 Flutter SDK，比恢复缓存更快。需要预验安装包时，可从该运行或手动运行的 Artifacts 下载 ZIP 和 APK，分支产物保留 7 天，标签产物保留 30 天。
+**LyAudio Windows and Android** 也会在产品代码合入 `main` 后运行，提前发现发布构建问题，并预热 PR 和标签构建使用的 Flutter、Gradle 和 Cargo 缓存。Flutter SDK 和 Gradle 缓存只由 `main` 写入，其他分支只读。Windows 的耗时主要在解压，因此直接下载 SDK 并只解压桌面构建所需的部分，仅缓存编译后的 Flutter 工具。需要预验安装包时，可从该运行或手动运行的 Artifacts 下载 ZIP 和 APK，分支产物保留 7 天，标签产物保留 30 天。
 
 PR 和发布共用 `.github/workflows/checks.yml`，并行运行三个作业：
 
@@ -17,7 +17,7 @@ PR 和发布共用 `.github/workflows/checks.yml`，并行运行三个作业：
 
 **PR checks** 另外用 actionlint 和 ShellCheck 检查工作流与发布脚本。发布工作流同时进行双端打包和产物校验，并通过 `:app:testReleaseUnitTest` 对发布变体运行单测；检查和打包全部通过后才创建 Release 草稿。
 
-Flutter 版本在 `.github/actions/setup-flutter/action.yml` 中统一设置。升级后如果 Flutter 默认的 NDK 版本有变，同步更新 `release.yml` 中的 `NDK_VERSION`；不同步时构建仍会成功，只是会多下载一次 NDK。
+Flutter 版本在 `.github/actions/setup-flutter/action.yml` 中统一设置。升级时同时更新其中 Windows 压缩包的 SHA-256。升级后如果 Flutter 默认的 NDK 版本有变，同步更新 `release.yml` 中的 `NDK_VERSION`；不同步时构建仍会成功，只是会多下载一次 NDK。
 
 ## Android 签名
 

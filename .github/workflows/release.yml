@@ -115,8 +115,9 @@ jobs:
       - uses: ./.github/actions/setup-flutter
       - run: flutter pub get --enforce-lockfile
       - name: Wait for the NDK
+        timeout-minutes: 5
         run: |
-          timeout 300 bash -c 'until [[ -f "$RUNNER_TEMP/ndk.done" ]]; do sleep 1; done'
+          until [[ -f "$RUNNER_TEMP/ndk.done" ]]; do sleep 1; done
           [[ "$(cat "$RUNNER_TEMP/ndk.done")" == ok ]] || {
             tail -c 2000 "$RUNNER_TEMP/ndk.log"
             echo "::warning::Early NDK install failed; Gradle will retry it"
@@ -134,8 +135,9 @@ jobs:
           ks="$RUNNER_TEMP/throwaway.jks"
           keytool -genkeypair -keystore "$ks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" \
             -keyalg RSA -keysize 2048 -validity 1 -dname CN=throwaway -noprompt
-          export ANDROID_KEYSTORE_BASE64=$(base64 -w0 "$ks")
-          export ANDROID_CERT_SHA256=$(keytool -exportcert -keystore "$ks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          ANDROID_KEYSTORE_BASE64=$(base64 -w0 "$ks")
+          ANDROID_CERT_SHA256=$(keytool -exportcert -keystore "$ks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          export ANDROID_KEYSTORE_BASE64 ANDROID_CERT_SHA256
           out="$RUNNER_TEMP/self-test.apk"
           bash ../scripts/sign-android-apk.sh build/app/outputs/flutter-apk/app-release.apk "$out"
           if ANDROID_CERT_SHA256=00 bash ../scripts/sign-android-apk.sh build/app/outputs/flutter-apk/app-release.apk "$out" >/dev/null 2>&1; then
@@ -185,10 +187,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum *.zip *.apk > SHA256SUMS.txt
+          sha256sum -- *.zip *.apk > SHA256SUMS.txt
           tag="$GITHUB_REF_NAME"
           VERSION="${tag#lyaudio-v}"
-          apk=$(ls *.apk)
+          apk=$(ls -- *.apk)
           if [[ "$apk" == *dev-signed* ]]; then
             apk_note="\`$apk\` 使用开发签名，仅供本地测试，不能覆盖安装正式版。"
           else
@@ -201,9 +203,9 @@ jobs:
           EOF
           if draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
             test "$draft" = true || { echo "::error::Release $tag is already published" >&2; exit 1; }
-            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber *.zip *.apk SHA256SUMS.txt
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber -- *.zip *.apk SHA256SUMS.txt
           else
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
               --title "LyAudio $VERSION" --notes-file notes.md --generate-notes \
-              *.zip *.apk SHA256SUMS.txt
+              -- *.zip *.apk SHA256SUMS.txt
           fi
