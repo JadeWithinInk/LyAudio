@@ -40,7 +40,7 @@ runs:
         if ($LASTEXITCODE) { throw "Flutter download failed ($LASTEXITCODE)" }
         $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
         if ($digest -ne $env:SHA256) { throw "Flutter checksum mismatch: $digest" }
-        7z x $archive "-o$env:SDK_PATH" -y -bso0 -bsp0 '-x!flutter/engine' '-x!flutter/bin/cache/flutter_web_sdk' '-xr!android-*' '-x!flutter/bin/cache/artifacts/engine/windows-x64-profile'
+        7z x $archive "-o$env:SDK_PATH" -y -bso0 -bsp0 '-x!flutter/engine' '-x!flutter/bin/cache/flutter_web_sdk' '-xr!android-*'
         if ($LASTEXITCODE) { throw "Flutter extraction failed ($LASTEXITCODE)" }
         Remove-Item -LiteralPath $archive
     - name: Restore the cache and save it on main

@@ -47,10 +47,13 @@ jobs:
         run: |
           version=$(bash scripts/release-version.sh)
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/setup-flutter
       - uses: ./.github/actions/cargo-cache
         with:
           scope: release
+      # The build script runs the same Cargo command, so it waits for this one and reports any failure.
+      - name: Start building native engines
+        run: Start-Process cargo -WindowStyle Hidden -ArgumentList 'build --release --locked --manifest-path windows-virtual-mic/Cargo.toml'
+      - uses: ./.github/actions/setup-flutter
       - name: Build desktop and native engines
         run: ./scripts/build-windows-desktop.ps1
       - name: Package complete Windows bundle
