@@ -20,12 +20,14 @@ internal object AudioState {
     var sink: EventChannel.EventSink? = null
     @Volatile var visible = false
     var snapshot: Map<String, Any> = mapOf("event" to "state", "route" to "microphone", "state" to "idle",
-        "host" to "", "port" to 65529, "message" to "", "detail" to "")
+        "host" to "", "port" to 65529, "message" to "", "detail" to "",
+        "progress" to "", "delay" to 0)
         private set
 
-    fun set(route: Route, phase: String, message: String = "", detail: String = "") {
+    fun set(route: Route, phase: String, message: String = "", detail: String = "", progress: String = "", delay: Int = 0) {
         snapshot = mapOf("event" to "state", "route" to route.name, "state" to phase,
-            "host" to route.host, "port" to route.port, "message" to message, "detail" to detail)
+            "host" to route.host, "port" to route.port, "message" to message, "detail" to detail,
+            "progress" to progress, "delay" to delay)
         sink?.success(snapshot)
     }
 
@@ -35,6 +37,8 @@ internal object AudioState {
 }
 
 class AudioService : Service() {
+    private companion object { const val MAX_RETRY = 3 }
+
     private val main = Handler(Looper.getMainLooper())
     private val audio = Executors.newSingleThreadExecutor { work ->
         Thread({
@@ -102,7 +106,7 @@ class AudioService : Service() {
             }
         }, { peak -> if (AudioState.visible) main.post { if (current === link) AudioState.level(route, peak) } })
         current = link
-        AudioState.set(route, "connecting", if (retry == 0) "" else "正在重连（$retry/3）")
+        AudioState.set(route, "connecting", progress = if (retry == 0) "" else "$retry/$MAX_RETRY")
         audio.execute {
             try {
                 link.run()
@@ -111,9 +115,9 @@ class AudioService : Service() {
                     if (current !== link) return@post
                     val message = e.localizedMessage ?: e.javaClass.simpleName
                     val detail = (e as? LinkFailure)?.detail.orEmpty()
-                    if ((connected || retry > 0) && retry < 3 && e is IOException) {
+                    if ((connected || retry > 0) && retry < MAX_RETRY && e is IOException) {
                         val delay = 1L shl retry
-                        AudioState.set(route, "connecting", "${message.trimEnd('。')}。将在 ${delay} 秒后重连", detail)
+                        AudioState.set(route, "connecting", message, detail, "${retry + 1}/$MAX_RETRY", delay.toInt())
                         getSystemService(NotificationManager::class.java).notify(654, notification(route, "等待重连"))
                         main.postDelayed({ if (current === link) attempt(route, retry + 1) }, delay * 1000)
                     } else {

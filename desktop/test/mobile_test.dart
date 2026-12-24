@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lyaudio/mobile/app.dart';
 import 'package:lyaudio/mobile/controller.dart';
+import 'package:lyaudio/mobile/dock.dart';
 
 class TestMobileHost implements MobileHost {
   final emitter = StreamController<dynamic>.broadcast(sync: true);
@@ -61,6 +62,40 @@ class TestMobileHost implements MobileHost {
     state = {...state, 'state': phase};
     emitter.add(state);
   }
+}
+
+Finder tabButton(String name) => find.descendant(
+  of: find.byWidgetPredicate((w) => w is PhoneDock || w is NavigationRail),
+  matching: find.byWidgetPredicate(
+    (w) => w is IconButton && w.tooltip == name || w is Text && w.data == name,
+  ),
+);
+
+Future<void> openTab(WidgetTester tester, String name) async {
+  await tester.tap(tabButton(name));
+  await tester.pumpAndSettle();
+}
+
+Future<(TestMobileHost, PhoneDesk)> pumpPhone(
+  WidgetTester tester, {
+  String? host,
+  List<Map<String, dynamic>> discovery = const [],
+  Size size = const Size(390, 800),
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.reset);
+  final h = TestMobileHost()..discovery.addAll(discovery);
+  if (host != null) h.preferences.addAll({'host': host, 'port': 65530});
+  final d = PhoneDesk(h);
+  await tester.pumpWidget(PhoneApp(desk: d));
+  await tester.pumpAndSettle();
+  return (h, d);
+}
+
+Future<void> closePhone(WidgetTester tester, TestMobileHost h) async {
+  await tester.pumpWidget(const SizedBox());
+  await h.emitter.close();
 }
 
 void main() {
@@ -148,7 +183,7 @@ void main() {
       final computers = await d.discover();
       expect(computers.length, 1);
       await d.target(computers.first.host, 65100);
-      await d.theme(true);
+      await d.theme(ThemeMode.light);
       expect(PhoneDesk.validHost('foo_bar'), isFalse);
       expect(PhoneDesk.validHost('0.0.0.0'), isFalse);
       d.dispose();
@@ -157,62 +192,63 @@ void main() {
       await restored.initialize();
       expect(restored.address, '192.168.1.9');
       expect(restored.port, 65100);
-      expect(restored.light, isTrue);
+      expect(restored.themeMode, ThemeMode.light);
       restored.dispose();
       await h.emitter.close();
     },
   );
 
   testWidgets(
-    'phone controls stay above navigation while starting, switching and stopping',
+    'the dock keeps the main action in place while starting, switching and stopping',
     (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(390, 800);
-      addTearDown(tester.view.reset);
-      final h = TestMobileHost()
-        ..discovery.add({'host': '192.168.1.9', 'port': 64500});
-      final d = PhoneDesk(h);
-      await tester.pumpWidget(PhoneApp(desk: d));
-      await tester.pumpAndSettle();
+      final (h, d) = await pumpPhone(
+        tester,
+        discovery: [
+          {'host': '192.168.1.9', 'port': 64500},
+        ],
+      );
 
       Rect primaryAction(String label) {
         final action = find.ancestor(
           of: find.text(label),
-          matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+          matching: find.byType(FilledButton),
         );
         expect(action, findsOneWidget);
-        expect(
-          find.ancestor(of: action, matching: find.byType(ListView)),
-          findsNothing,
+        final dock = tester.getRect(
+          find
+              .descendant(
+                of: find.byType(PhoneDock),
+                matching: find.byType(Material),
+              )
+              .first,
         );
         final bounds = tester.getRect(action);
-        final navigation = tester.getRect(find.byType(NavigationBar));
-        expect(bounds.height, greaterThanOrEqualTo(56));
-        expect(bounds.width, greaterThanOrEqualTo(navigation.width - 40));
-        expect(navigation.top - bounds.bottom, inInclusiveRange(0, 24));
+        expect(bounds.height, greaterThanOrEqualTo(48));
+        expect(dock.contains(bounds.topLeft), isTrue);
+        expect(800 - dock.bottom, inInclusiveRange(8, 24));
         return bounds;
       }
 
       expect(find.text('192.168.1.9'), findsOneWidget);
+      expect(find.text('可以开始'), findsOneWidget);
       expect(find.text('输入电平'), findsNothing);
-      expect(h.lastStart, isNull);
       final start = primaryAction('开始发送');
       await tester.tap(find.text('开始发送'));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsNothing);
       expect(h.lastStart!['port'], 65529);
-      expect(find.text('连接中'), findsOneWidget);
+      expect(find.text('正在连接'), findsOneWidget);
       h.update('active');
       h.emitter.add({'event': 'level', 'route': 'microphone', 'peak': 0.25});
       await tester.pumpAndSettle();
       expect(primaryAction('停止发送'), start);
-      expect(find.text('输入电平'), findsOneWidget);
+      expect(find.text('正在发送'), findsOneWidget);
       expect(find.text('-12.0 dBFS'), findsOneWidget);
-      await tester.tap(find.byType(NavigationDestination).at(1));
-      await tester.pumpAndSettle();
+      await openTab(tester, '电脑声音');
       expect(find.text('播放电平'), findsNothing);
-      expect(primaryAction('切换为收听电脑'), start);
-      await tester.tap(find.text('切换为收听电脑'));
+      expect(find.text('正在发送手机麦克风'), findsOneWidget);
+      expect(primaryAction('切换收听'), start);
+      await tester.tap(find.text('切换收听'));
       await tester.pumpAndSettle();
       expect(h.lastStart, {
         'route': 'computer',
@@ -222,21 +258,20 @@ void main() {
       h.update('active');
       h.emitter.add({'event': 'level', 'route': 'computer', 'peak': 0.125});
       await tester.pumpAndSettle();
-      expect(primaryAction('停止收听'), start);
-      expect(find.text('播放电平'), findsOneWidget);
       expect(find.text('-18.1 dBFS'), findsOneWidget);
+      await openTab(tester, '设置');
+      expect(find.text('64500'), findsOneWidget);
+      expect(primaryAction('停止收听'), start);
       await tester.tap(find.text('停止收听'));
       await tester.pumpAndSettle();
       expect(h.calls, contains('stop'));
+      expect(find.byType(FilledButton), findsNothing);
+      await openTab(tester, '电脑声音');
       expect(primaryAction('开始收听'), start);
       expect(find.text('播放电平'), findsNothing);
-      await tester.tap(find.byType(NavigationDestination).at(2));
-      await tester.pumpAndSettle();
-      expect(find.text('局域网连接'), findsOneWidget);
-      expect(find.text('64500'), findsOneWidget);
+      expect(d.phase, PhonePhase.idle);
       expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-      await h.emitter.close();
+      await closePhone(tester, h);
     },
   );
 
@@ -401,23 +436,16 @@ void main() {
   testWidgets('failures show the explanation and keep raw errors in details', (
     tester,
   ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 800);
-    addTearDown(tester.view.reset);
-    final h = TestMobileHost()
-      ..preferences.addAll({'host': '192.168.1.9', 'port': 65530});
-    final d = PhoneDesk(h);
-    await tester.pumpWidget(PhoneApp(desk: d));
-    await tester.pumpAndSettle();
+    final (h, _) = await pumpPhone(tester, host: '192.168.1.9');
     h.state = {
       ...h.state,
-      'message': '电脑没有开启麦克风接收。',
+      'message': '电脑没有开启麦克风接收。请在电脑上点「开始接收」。',
       'detail': '连接电脑（192.168.1.9:65529）：ECONNREFUSED',
     };
     h.update('error');
     await tester.pumpAndSettle();
-    expect(find.text('电脑没有开启麦克风接收。'), findsOneWidget);
-    expect(find.text('确认电脑已开启麦克风接收。'), findsNothing);
+    expect(find.text('电脑没有开启麦克风接收'), findsOneWidget);
+    expect(find.text('请在电脑上点「开始接收」'), findsOneWidget);
     expect(find.textContaining('ECONNREFUSED'), findsNothing);
     await tester.tap(find.text('技术详情'));
     await tester.pumpAndSettle();
@@ -427,37 +455,186 @@ void main() {
     h.update('error');
     await tester.pumpAndSettle();
     expect(find.text('技术详情'), findsNothing);
-    expect(find.text('确认电脑已开启麦克风接收。'), findsOneWidget);
+    expect(find.text('确认电脑已开启麦克风接收'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
-    await h.emitter.close();
+    await closePhone(tester, h);
   });
 
-  testWidgets('the PC picker is its own button for screen readers', (
+  testWidgets('reconnecting shows the attempt, the reason and the wait', (
     tester,
   ) async {
-    final semantics = tester.ensureSemantics();
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 800);
-    addTearDown(tester.view.reset);
-    final h = TestMobileHost();
-    final d = PhoneDesk(h);
-    await tester.pumpWidget(PhoneApp(desk: d));
+    final (h, _) = await pumpPhone(tester, host: '192.168.1.9');
+    h.state = {
+      ...h.state,
+      'message': '与电脑的连接已断开。请确认电脑上的 LyAudio 仍在运行。',
+      'progress': '2/3',
+      'delay': 2,
+    };
+    h.update('connecting');
     await tester.pumpAndSettle();
+    expect(find.text('正在重连（2/3）'), findsOneWidget);
+    expect(find.text('与电脑的连接已断开，2 秒后重试'), findsOneWidget);
+    h.state = {...h.state, 'message': '', 'delay': 0};
+    h.update('connecting');
+    await tester.pumpAndSettle();
+    expect(find.text('正在重连（2/3）'), findsOneWidget);
+    expect(find.text('等待电脑响应'), findsOneWidget);
+    await closePhone(tester, h);
+  });
+
+  testWidgets(
+    'a silent computer is explained without reacting to short pauses',
+    (tester) async {
+      final (h, d) = await pumpPhone(tester, host: '192.168.1.9');
+      await openTab(tester, '电脑声音');
+      Future<void> level(double peak) async {
+        h.emitter.add({'event': 'level', 'route': 'computer', 'peak': peak});
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      h.state = {...h.state, 'route': 'computer'};
+      h.update('active');
+      await level(0);
+      expect(find.text('电脑当前没有播放声音'), findsOneWidget);
+      expect(find.text('静音'), findsOneWidget);
+      await level(.5);
+      expect(find.text('正在收听'), findsOneWidget);
+      await level(0);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('正在收听'), findsOneWidget);
+      await level(.5);
+      await level(0);
+      await tester.pump(const Duration(milliseconds: 1500));
+      expect(find.text('正在收听'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('电脑当前没有播放声音'), findsOneWidget);
+      h.update('idle');
+      await tester.pumpAndSettle();
+      expect(d.silent.value, isFalse);
+      await closePhone(tester, h);
+    },
+  );
+
+  testWidgets('refreshing reports what was found and offers manual entry', (
+    tester,
+  ) async {
+    final (h, d) = await pumpPhone(tester);
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.tap(find.byTooltip('重新搜索电脑'));
+    await tester.pumpAndSettle();
+    expect(find.text('没有找到电脑'), findsOneWidget);
+    expect(
+      tester.getRect(find.byType(SnackBar)).bottom,
+      lessThanOrEqualTo(tester.getRect(find.byType(PhoneDock)).top),
+    );
+    await tester.tap(find.text('手动填写'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextFormField), findsNWidgets(2));
+    await tester.tap(find.text('返回列表'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    h.discovery.add({'host': '192.168.1.9', 'port': 65530});
+    await tester.tap(find.byTooltip('重新搜索电脑'));
+    await tester.pumpAndSettle();
+    expect(find.text('已找到 192.168.1.9'), findsOneWidget);
+    expect(d.address, '192.168.1.9');
+    await closePhone(tester, h);
+  });
+
+  testWidgets('settings edit the port and follow the system theme', (
+    tester,
+  ) async {
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    final (h, d) = await pumpPhone(tester, host: '192.168.1.9');
+    Brightness brightness() =>
+        Theme.of(tester.element(find.byType(PhoneDock))).brightness;
+    expect(brightness(), Brightness.light);
+    await openTab(tester, '设置');
+    await tester.tap(find.text('深色'));
+    await tester.pumpAndSettle();
+    expect(brightness(), Brightness.dark);
+    expect(h.preferences['theme'], 'dark');
+    await tester.tap(find.text('电脑声音端口'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '65529');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), '64000');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(d.port, 64000);
+    expect(h.preferences, containsPair('port', 64000));
+    expect(h.preferences, containsPair('host', '192.168.1.9'));
+    await closePhone(tester, h);
+  });
+
+  for (final (size, scale) in [
+    (const Size(320, 568), 1.0),
+    (const Size(360, 640), 1.5),
+    (const Size(320, 568), 2.0),
+    (const Size(800, 360), 1.0),
+  ]) {
+    testWidgets(
+      'every state fits ${size.width}x${size.height} at ${scale}x text',
+      (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final (h, _) = await pumpPhone(tester, host: '192.168.1.9', size: size);
+        h.state = {
+          ...h.state,
+          'route': 'computer',
+          'message': '电脑没有开启声音发送。请在电脑端「电脑声音」中点「开始发送」。',
+          'detail': 'ECONNREFUSED',
+        };
+        for (final phase in ['error', 'connecting', 'active']) {
+          h.update(phase);
+          for (final name in ['手机麦克风', '电脑声音', '设置']) {
+            await openTab(tester, name);
+            expect(tester.takeException(), isNull, reason: '$phase $name');
+          }
+        }
+        await closePhone(tester, h);
+      },
+    );
+  }
+
+  testWidgets('screen readers get separate, named controls', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final (h, d) = await pumpPhone(tester);
     expect(
       tester.getSemantics(find.text('选择电脑')),
       isSemantics(
-        label: '选择电脑\n未连接',
+        label: '选择电脑',
         isButton: true,
         isEnabled: true,
         hasTapAction: true,
       ),
     );
+    expect(
+      tester.getSemantics(find.text('还没有选择电脑')),
+      isSemantics(label: '还没有选择电脑\n电脑和手机需要在同一局域网', isLiveRegion: true),
+    );
+    expect(find.bySemanticsLabel('从手机麦克风到电脑'), findsOneWidget);
+    for (final (name, selected) in [('手机麦克风', true), ('设置', false)]) {
+      expect(
+        tester.getSemantics(tabButton(name)),
+        isSemantics(
+          tooltip: name,
+          isButton: true,
+          isSelected: selected,
+          hasTapAction: true,
+        ),
+      );
+    }
     await d.target('192.168.1.9', 65530);
     await tester.pumpAndSettle();
     expect(
       tester.getSemantics(find.text('192.168.1.9')),
-      isSemantics(label: '电脑\n192.168.1.9\n未连接', isButton: true),
+      isSemantics(label: '电脑\n192.168.1.9', isButton: true),
     );
     await d.start(PhoneRoute.microphone);
     await tester.pumpAndSettle();
@@ -466,18 +643,12 @@ void main() {
       isSemantics(isEnabled: false, hasTapAction: false),
     );
     await d.stop();
-    await tester.tap(find.byType(NavigationDestination).at(2));
-    await tester.pumpAndSettle();
+    await openTab(tester, '设置');
     expect(
-      tester.getSemantics(find.text('电脑地址')),
-      isSemantics(
-        label: '电脑地址\n192.168.1.9',
-        isButton: true,
-        hasTapAction: true,
-      ),
+      tester.getSemantics(find.text('电脑声音端口')),
+      isSemantics(label: '电脑声音端口\n65530', isButton: true, hasTapAction: true),
     );
-    await tester.pumpWidget(const SizedBox());
-    await h.emitter.close();
+    await closePhone(tester, h);
     semantics.dispose();
   });
 }
