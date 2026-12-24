@@ -3,7 +3,7 @@ name: Windows virtual microphone
 on:
   push:
     branches: [main]
-    paths: ['windows-virtual-mic/**', 'scripts/test-virtual-mic.ps1', 'scripts/capture-virtual-mic.py', '.github/workflows/virtual-mic.yml']
+    paths: ['windows-virtual-mic/**', 'scripts/test-virtual-mic.ps1', 'scripts/capture-virtual-mic.py', '.github/actions/cargo-cache/**', '.github/workflows/virtual-mic.yml']
   workflow_dispatch:
 
 concurrency:
@@ -46,7 +46,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $installer = "USBip-$env:USBIP_VERSION-x64.exe"
           $file = Join-Path $env:RUNNER_TEMP $installer
-          Invoke-WebRequest -Uri "https://github.com/vadimgrn/usbip-win2/releases/download/v.$env:USBIP_VERSION/$installer" -OutFile $file
+          Invoke-WebRequest -Uri "https://github.com/vadimgrn/usbip-win2/releases/download/v.$env:USBIP_VERSION/$installer" -OutFile $file -MaximumRetryCount 5 -RetryIntervalSec 5
           $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
           if ($digest -ne $env:USBIP_SHA256) { throw "Installer checksum mismatch: $digest" }
           $setup = Start-Process -FilePath $file -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/COMPONENTS=main,client' -Wait -PassThru -WindowStyle Hidden
