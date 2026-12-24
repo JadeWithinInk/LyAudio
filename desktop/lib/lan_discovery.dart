@@ -57,15 +57,16 @@ class LanDiscoveryResponder {
       RawDatagramSocket? response;
       RawDatagramSocket? listener;
       try {
-        response = await RawDatagramSocket.bind(
-          selected,
-          0,
-          reuseAddress: false,
-        );
-        if (generation != _generation) return;
+        // Bound first so the reply socket's ephemeral port cannot take the discovery port.
         listener = await RawDatagramSocket.bind(
           InternetAddress.anyIPv4,
           discoveryPort,
+          reuseAddress: false,
+        );
+        if (generation != _generation) return;
+        response = await RawDatagramSocket.bind(
+          selected,
+          0,
           reuseAddress: false,
         );
         if (generation != _generation) return;
